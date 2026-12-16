@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -14,6 +15,10 @@ ENV_FILE = PROJECT_ROOT / ".env"
 
 class DatabaseConfigError(ValueError):
     """Raised when database configuration is missing or invalid."""
+
+
+class LLMConfigError(ValueError):
+    """Raised when Gemini LLM configuration is missing or invalid."""
 
 
 class Settings(BaseSettings):
@@ -37,6 +42,11 @@ class Settings(BaseSettings):
     db_echo: bool = False
     db_schema: str = Field(default="public", min_length=1)
     schema_cache_ttl_seconds: int = Field(default=300, ge=0)
+
+    llm_timeout_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
+    llm_max_output_tokens: int = Field(default=2048, ge=1, le=65536)
+    llm_max_attempts: int = Field(default=3, ge=1, le=6)
+    llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
 
     @field_validator("db_schema")
     @classmethod
@@ -88,6 +98,53 @@ class Settings(BaseSettings):
         username = url.username or "<unset>"
         port = url.port or 5432
         return f"{url.drivername}://{username}@{url.host}:{port}/{url.database}"
+
+    def get_validated_google_api_key(self) -> SecretStr:
+        """Validate and return the Google Gemini API key as a SecretStr.
+
+        Never includes key material in raised error messages.
+        """
+        raw_key = (
+            self.google_api_key.get_secret_value().strip()
+            if self.google_api_key is not None
+            else ""
+        )
+        if not raw_key:
+            raise LLMConfigError(
+                "GOOGLE_API_KEY is not configured. Set it in your local .env file."
+            )
+        if any(char.isspace() for char in raw_key):
+            raise LLMConfigError(
+                "GOOGLE_API_KEY has an invalid format and must not contain whitespace."
+            )
+        return SecretStr(raw_key)
+
+    def get_validated_gemini_model(self) -> str:
+        """Validate and return the explicitly configured Gemini model identifier."""
+        model_name = self.gemini_model.strip() if self.gemini_model is not None else ""
+        if not model_name:
+            raise LLMConfigError(
+                "GEMINI_MODEL is not configured. Set an explicit Gemini model "
+                "identifier in your local .env file."
+            )
+        return model_name
+
+    def get_safe_llm_summary(self) -> dict[str, Any]:
+        """Return redacted LLM configuration diagnostics safe for logs and health checks."""
+        raw_key = (
+            self.google_api_key.get_secret_value().strip()
+            if self.google_api_key is not None
+            else ""
+        )
+        raw_model = self.gemini_model.strip() if self.gemini_model is not None else ""
+        return {
+            "model": raw_model or "<unset>",
+            "api_key_configured": bool(raw_key),
+            "timeout_seconds": self.llm_timeout_seconds,
+            "max_output_tokens": self.llm_max_output_tokens,
+            "max_attempts": self.llm_max_attempts,
+            "temperature": self.llm_temperature,
+        }
 
 
 @lru_cache(maxsize=1)
