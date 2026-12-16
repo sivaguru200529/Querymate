@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
@@ -35,6 +35,17 @@ class Settings(BaseSettings):
     db_pool_recycle: int = Field(default=1800, ge=60)
     db_connect_timeout: int = Field(default=5, ge=1, le=60)
     db_echo: bool = False
+    db_schema: str = Field(default="public", min_length=1)
+    schema_cache_ttl_seconds: int = Field(default=300, ge=0)
+
+    @field_validator("db_schema")
+    @classmethod
+    def _validate_db_schema(cls, value: str) -> str:
+        """Ensure target schema name is non-empty after trimming whitespace."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("db_schema must be a non-empty schema name.")
+        return cleaned
 
     def get_validated_database_url(self) -> URL:
         """Validate and return the SQLAlchemy URL using the psycopg driver.

@@ -15,6 +15,9 @@ from backend.config import DatabaseConfigError, Settings, get_settings
 _CREDENTIALS_URL_RE = re.compile(
     r"(postgresql(?:\+\w+)?://[^:/\s]+:)[^@\s]+(@)", re.IGNORECASE
 )
+_CONNINFO_PASSWORD_RE = re.compile(
+    r"(\bpassword\s*=\s*)(?:'[^']*'|[^\s,)]+)", re.IGNORECASE
+)
 
 _engine: Engine | None = None
 _session_factory: sessionmaker[Session] | None = None
@@ -25,14 +28,45 @@ class DatabaseConnectionError(RuntimeError):
 
 
 def sanitize_error_message(error: Exception, secret_values: list[str] | None = None) -> str:
-    """Scrub URLs and sensitive credential values from exception text."""
+    """Scrub URLs, conninfo passwords, and sensitive values from exception text."""
     message = str(error)
     message = _CREDENTIALS_URL_RE.sub(r"\1***\2", message)
+    message = _CONNINFO_PASSWORD_RE.sub(r"\1***", message)
     if secret_values:
-        for secret in secret_values:
-            if secret:
-                message = message.replace(secret, "***")
+        for secret in sorted((s for s in secret_values if s), key=len, reverse=True):
+            message = message.replace(secret, "***")
     return message
+
+
+def extract_secret_values(
+    settings: Settings | None = None,
+    engine: Engine | None = None,
+) -> list[str]:
+    """Collect non-empty credential strings from settings and/or an engine for scrubbing."""
+    candidates: list[str] = []
+
+    if settings is not None and settings.database_url is not None:
+        raw_secret = settings.database_url.get_secret_value().strip()
+        if raw_secret:
+            candidates.append(raw_secret)
+            try:
+                parsed = settings.get_validated_database_url()
+                if isinstance(parsed.password, str) and parsed.password:
+                    candidates.append(parsed.password)
+            except DatabaseConfigError:
+                pass
+
+    if engine is not None:
+        engine_url = getattr(engine, "url", None)
+        engine_password = getattr(engine_url, "password", None)
+        if isinstance(engine_password, str) and engine_password:
+            candidates.append(engine_password)
+
+    unique_secrets: list[str] = []
+    for candidate in candidates:
+        if candidate not in unique_secrets:
+            unique_secrets.append(candidate)
+    return unique_secrets
 
 
 def _format_safe_connection_error(
@@ -71,24 +105,45 @@ def _format_safe_connection_error(
     return f"Database operation failed: {sanitized}"
 
 
+def wrap_database_error(
+    error: Exception,
+    *,
+    settings: Settings | None = None,
+    engine: Engine | None = None,
+    secret_values: list[str] | None = None,
+) -> DatabaseConnectionError:
+    """Wrap a database or configuration error without exposing credentials."""
+    active_settings = settings
+    if active_settings is None and engine is None and not secret_values:
+        try:
+            active_settings = get_settings()
+        except Exception:
+            active_settings = None
+
+    combined_secrets: list[str] = []
+    if secret_values:
+        combined_secrets.extend(s for s in secret_values if s)
+    combined_secrets.extend(extract_secret_values(settings=active_settings, engine=engine))
+    return DatabaseConnectionError(_format_safe_connection_error(error, combined_secrets))
+
+
 def create_db_engine(settings: Settings | None = None) -> Engine:
     """Create a pooled SQLAlchemy 2.x Engine configured for PostgreSQL via psycopg."""
     active_settings = settings or get_settings()
     try:
         db_url = active_settings.get_validated_database_url()
-    except DatabaseConfigError as exc:
-        raise DatabaseConnectionError(str(exc)) from None
-
-    return create_engine(
-        db_url,
-        pool_size=active_settings.db_pool_size,
-        max_overflow=active_settings.db_max_overflow,
-        pool_timeout=active_settings.db_pool_timeout,
-        pool_recycle=active_settings.db_pool_recycle,
-        pool_pre_ping=True,
-        echo=active_settings.db_echo,
-        connect_args={"connect_timeout": active_settings.db_connect_timeout},
-    )
+        return create_engine(
+            db_url,
+            pool_size=active_settings.db_pool_size,
+            max_overflow=active_settings.db_max_overflow,
+            pool_timeout=active_settings.db_pool_timeout,
+            pool_recycle=active_settings.db_pool_recycle,
+            pool_pre_ping=True,
+            echo=active_settings.db_echo,
+            connect_args={"connect_timeout": active_settings.db_connect_timeout},
+        )
+    except (DatabaseConfigError, SQLAlchemyError) as exc:
+        raise wrap_database_error(exc, settings=active_settings) from None
 
 
 def get_engine() -> Engine:
@@ -157,27 +212,15 @@ def check_database_connection(
     exposing credentials in errors or output.
     """
     active_settings = settings or get_settings()
-    secret_values: list[str] = []
-    if active_settings.database_url is not None:
-        raw_secret = active_settings.database_url.get_secret_value()
-        if raw_secret:
-            secret_values.append(raw_secret)
-            try:
-                parsed = active_settings.get_validated_database_url()
-                if parsed.password:
-                    secret_values.append(parsed.password)
-            except DatabaseConfigError:
-                pass
-
     temporary_engine: Engine | None = None
+    target_engine: Engine | None = engine
     try:
-        if engine is not None:
-            target_engine = engine
-        elif settings is not None:
-            temporary_engine = create_db_engine(settings)
-            target_engine = temporary_engine
-        else:
-            target_engine = get_engine()
+        if target_engine is None:
+            if settings is not None:
+                temporary_engine = create_db_engine(settings)
+                target_engine = temporary_engine
+            else:
+                target_engine = get_engine()
 
         with target_engine.connect() as connection:
             row = connection.execute(
@@ -190,8 +233,10 @@ def check_database_connection(
             "version": row[2],
         }
     except (DatabaseConfigError, SQLAlchemyError) as exc:
-        raise DatabaseConnectionError(
-            _format_safe_connection_error(exc, secret_values)
+        raise wrap_database_error(
+            exc,
+            settings=active_settings,
+            engine=target_engine,
         ) from None
     finally:
         if temporary_engine is not None:
