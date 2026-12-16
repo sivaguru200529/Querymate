@@ -1,0 +1,33 @@
+# QueryMate – Milestone Tracker
+
+This document tracks development progress across all 10 planned milestones for **QueryMate**. Milestones are marked completed only after verification.
+
+| Milestone | Title | Scope Summary | Status |
+| :--- | :--- | :--- | :--- |
+| **M1** | Environment & Project Setup | Directory scaffolding, Python 3.13.5 `venv`, dependency installation, `requirements.txt`, PostgreSQL 17 verification/installation, `.env.example`, `.gitignore`, `README.md`, and validation | COMPLETED |
+| **M2** | Database Integration | PostgreSQL 17 database creation, `database/init.sql` schema and seed data, `backend/config.py`, `backend/database.py`, and connectivity verification | COMPLETED |
+| **M3** | Schema Introspection & Metadata Layer | Automated extraction of PostgreSQL tables, columns, data types, keys, and relationships for LLM prompting context | NOT STARTED |
+| **M4** | LLM Integration & NL-to-SQL Generation | LangChain + Google Gemini API integration to translate natural-language business questions into PostgreSQL SQL | NOT STARTED |
+| **M5** | SQL Validation & Read-Only Guardrails | SQLGlot parsing, syntax validation, dialect normalization, and strict read-only (`SELECT`) safety enforcement | NOT STARTED |
+| **M6** | Safe Query Execution & Result Explanation | Execute validated read-only SQL queries against PostgreSQL, format result rows, and generate natural-language explanations | NOT STARTED |
+| **M7** | FastAPI Backend Endpoints | REST endpoints in `backend/main.py` for health checks, schema metadata, and NL2SQL queries with Pydantic request/response models | NOT STARTED |
+| **M8** | Streamlit Frontend UI | Interactive user interface in `frontend/app.py` for natural-language questions, generated SQL display, result tables, and explanations | NOT STARTED |
+| **M9** | Automated Testing & Verification | Pytest + HTTPX unit and integration tests covering SQL guardrails, database access, API endpoints, and mocked LLM workflows | NOT STARTED |
+| **M10** | Polish, Performance & Deployment Readiness | End-to-end QA, prompt/UI refinements, lightweight error handling polish, and final MVP documentation review | NOT STARTED |
+
+---
+
+## Milestone 1 Notes
+
+- **Python Environment:** Python 3.13.5 virtual environment (`venv`) with all 13 requested packages and `requirements.txt` verified.
+- **PostgreSQL 17:** PostgreSQL `17.12` (`17.12-4`) installed at `C:\Program Files\PostgreSQL\17`; Windows service `postgresql-x64-17` running (`Automatic`); `psql (PostgreSQL) 17.12` and `pgAdmin 4` verified.
+- **Security & Connectivity:** `postgresql.conf` configured with `listen_addresses = 'localhost'` and `port = 5432` (verified listening exclusively on `127.0.0.1:5432` and `[::1]:5432`); `pg_hba.conf` restored to `scram-sha-256` with zero active `trust` rules; `postgresql.conf.bak` and `pg_hba.conf.bak` preserved; `pg_isready` accepts localhost connections and `postgres` authentication verified.
+- **Optional Remaining Configuration (Before M2):** Optionally add `C:\Program Files\PostgreSQL\17\bin` to Windows User `PATH` (currently invoked via full path), and copy `.env.example` to `.env` with local credentials when starting **M2 – Database Integration**.
+
+---
+
+## Milestone 2 Notes
+
+- **PostgreSQL Database & Least-Privilege Role:** `querymate_db` initialized idempotently via `database/init.sql` on PostgreSQL `17.12`. Application role `querymate_app` verified as `LOGIN`, `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, with `CONNECT` on `querymate_db`, `USAGE` (no `CREATE`) on `public`, and `SELECT`-only privileges (no `INSERT`, `UPDATE`, or `DELETE`) across all four tables.
+- **Schema & Seed Data Verified Live:** All four tables (`customers`: 22, `products`: 16, `orders`: 36, `order_items`: 72) verified with primary keys, foreign keys, unique/check constraints, zero orphan records, exact monetary consistency, all five order statuses (`pending`, `processing`, `shipped`, `delivered`, `cancelled`), and cancelled orders excluded from default revenue queries.
+- **SQLAlchemy Configuration & Error Safety:** `backend/config.py` and `backend/database.py` verified with pooled `postgresql+psycopg` connectivity, credential redaction, and safe connection/timeout error mapping (`23 passed` in `pytest -v`: 14 unit tests + 9 live PostgreSQL integration tests).

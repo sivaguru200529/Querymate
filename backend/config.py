@@ -1,0 +1,85 @@
+"""Application settings and environment configuration for QueryMate."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ENV_FILE = PROJECT_ROOT / ".env"
+
+
+class DatabaseConfigError(ValueError):
+    """Raised when database configuration is missing or invalid."""
+
+
+class Settings(BaseSettings):
+    """Environment-backed application configuration."""
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE,
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    database_url: SecretStr | None = Field(default=None, alias="DATABASE_URL")
+    google_api_key: SecretStr | None = Field(default=None, alias="GOOGLE_API_KEY")
+    gemini_model: str | None = Field(default=None, alias="GEMINI_MODEL")
+
+    db_pool_size: int = Field(default=5, ge=1, le=50)
+    db_max_overflow: int = Field(default=5, ge=0, le=50)
+    db_pool_timeout: int = Field(default=10, ge=1, le=120)
+    db_pool_recycle: int = Field(default=1800, ge=60)
+    db_connect_timeout: int = Field(default=5, ge=1, le=60)
+    db_echo: bool = False
+
+    def get_validated_database_url(self) -> URL:
+        """Validate and return the SQLAlchemy URL using the psycopg driver.
+
+        Never includes credentials in raised error messages.
+        """
+        raw_value = (
+            self.database_url.get_secret_value().strip()
+            if self.database_url is not None
+            else ""
+        )
+        if not raw_value:
+            raise DatabaseConfigError(
+                "DATABASE_URL is not configured. Set it in your local .env file."
+            )
+
+        try:
+            parsed_url = make_url(raw_value)
+        except ArgumentError:
+            raise DatabaseConfigError(
+                "DATABASE_URL has an invalid format. Expected: "
+                "postgresql+psycopg://<user>:<password>@<host>:<port>/<database>."
+            ) from None
+
+        if parsed_url.drivername != "postgresql+psycopg":
+            raise DatabaseConfigError(
+                "DATABASE_URL must use the 'postgresql+psycopg' dialect/driver."
+            )
+
+        if not parsed_url.host or not parsed_url.database:
+            raise DatabaseConfigError(
+                "DATABASE_URL must specify both a host and a database name."
+            )
+
+        return parsed_url
+
+    def get_safe_database_target(self) -> str:
+        """Return a redacted connection summary safe for logs and diagnostics."""
+        url = self.get_validated_database_url()
+        username = url.username or "<unset>"
+        port = url.port or 5432
+        return f"{url.drivername}://{username}@{url.host}:{port}/{url.database}"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached application settings loaded from environment and .env."""
+    return Settings()

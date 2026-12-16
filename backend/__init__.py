@@ -1,0 +1,1 @@
+"""QueryMate backend package."""
