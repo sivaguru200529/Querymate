@@ -21,6 +21,14 @@ from backend.models.schema import (
     TableMetadata,
     UniqueConstraintMetadata,
 )
+from backend.models.sql_validation import (
+    SQLValidationCode,
+    SQLValidationDialect,
+    SQLValidationIssue,
+    SQLValidationPolicy,
+    SQLValidationResult,
+    SQLValidationSeverity,
+)
 
 __all__ = [
     "CheckConstraintMetadata",
@@ -36,6 +44,12 @@ __all__ = [
     "NL2SQLStatus",
     "RelationshipMetadata",
     "RelationshipType",
+    "SQLValidationCode",
+    "SQLValidationDialect",
+    "SQLValidationIssue",
+    "SQLValidationPolicy",
+    "SQLValidationResult",
+    "SQLValidationSeverity",
     "TableMetadata",
     "UniqueConstraintMetadata",
 ]

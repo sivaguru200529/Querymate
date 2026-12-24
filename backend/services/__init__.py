@@ -33,6 +33,12 @@ from backend.services.schema_serializer import (
     SchemaContextSerializer,
     serialize_schema_context,
 )
+from backend.services.sql_validator import (
+    SQLValidationError,
+    SQLValidator,
+    validate_nl2sql_response,
+    validate_sql,
+)
 
 __all__ = [
     "GeminiService",
@@ -49,6 +55,8 @@ __all__ = [
     "NL2SQLPromptBundle",
     "NL2SQLResponseError",
     "NL2SQLService",
+    "SQLValidationError",
+    "SQLValidator",
     "SchemaContextSerializer",
     "SchemaIntrospector",
     "build_nl2sql_prompts",
@@ -58,4 +66,6 @@ __all__ = [
     "get_schema_metadata",
     "sanitize_llm_error_message",
     "serialize_schema_context",
+    "validate_nl2sql_response",
+    "validate_sql",
 ]
