@@ -5,47 +5,62 @@ An AI-powered Natural Language to SQL (NL2SQL) application that enables users to
 ## Objectives
 
 - Translate natural-language business questions into accurate PostgreSQL queries using Google Gemini via LangChain.
-- Enforce safe, read-only SQL validation with SQLGlot before executing queries against PostgreSQL.
-- Present SQL queries, tabular results, and natural-language explanations through a lightweight FastAPI + Streamlit architecture.
+- Enforce safe, read-only SQL validation with SQLGlot and PostgreSQL transaction-level read-only controls before returning results.
+- Present validated SQL queries, masked tabular results, and natural-language explanations through an independent FastAPI + Streamlit architecture.
 - Maintain a clean, modular codebase built with a strict milestone-driven workflow.
 
-## Planned Technology Stack
+## Technology Stack
 
-- **Language:** Python 3.13.5
+- **Language:** Python 3.13 (verified with 3.13.5)
 - **Backend API:** FastAPI + Uvicorn
 - **Database:** PostgreSQL 17
-- **Database Drivers & ORM:** SQLAlchemy + Psycopg 3 (`psycopg[binary]`)
+- **Database Drivers & ORM:** SQLAlchemy 2.x + Psycopg 3 (`psycopg`)
 - **LLM Orchestration:** LangChain + `langchain-google-genai` (Google Gemini API)
 - **SQL Parsing & Validation:** SQLGlot
-- **Frontend UI:** Streamlit + Pandas
+- **Frontend UI:** Streamlit + Pandas + PyArrow + HTTPX
 - **Configuration:** `python-dotenv` + `pydantic-settings`
-- **Testing:** Pytest + HTTPX
+- **Testing:** Pytest + HTTPX + Streamlit `AppTest`
 
-## Installation & Environment Setup (Windows PowerShell)
+# Getting Started – Run QueryMate Locally
+
+Follow these steps to clone, configure, run, and test QueryMate on your local machine. Commands use **Windows PowerShell** as the primary shell, with **macOS / Linux** equivalents included where they differ.
 
 ### 1. Prerequisites
 
-- **Python 3.13.5** installed and accessible on Windows.
-- **PostgreSQL 17** installed natively on Windows (official installer from [postgresql.org/download/windows](https://www.postgresql.org/download/windows/)).
+- **Python 3.13** (verified with Python 3.13.5)
+- **PostgreSQL 17** ([postgresql.org/download](https://www.postgresql.org/download/))
+- **Git**
+- **pip** (bundled with Python)
+- A **Google Gemini API key** (required only for live NL-to-SQL generation and AI explanations)
 
-### 2. Navigate to the Project Directory
+### 2. Clone the repository
 
 ```powershell
-cd C:\Users\91934\Documents\Projects\QueryMate
+git clone https://github.com/sivaguru200529/Querymate.git
+cd Querymate
 ```
 
-### 3. Create and Activate the Virtual Environment
+### 3. Create a virtual environment
+
+**Windows PowerShell:**
 
 ```powershell
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 ```
 
-If PowerShell blocks `Activate.ps1` due to execution policy restrictions, allow scripts for the current terminal session only:
+If PowerShell blocks `Activate.ps1`, allow script execution for the current terminal session only:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\venv\Scripts\Activate.ps1
+```
+
+**macOS / Linux:**
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
 ```
 
 Verify that `python` and `pip` point to `venv`:
@@ -55,39 +70,217 @@ python -c "import sys; print(sys.executable)"
 python -m pip --version
 ```
 
-### 4. Install Dependencies
-
-Upgrade `pip` inside the active virtual environment and install project dependencies:
+### 4. Install dependencies
 
 ```powershell
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 5. Environment Variable Configuration
+### 5. Configure environment variables
 
-Copy `.env.example` to `.env` and fill in your local credentials (never commit `.env` to Git):
+Copy `.env.example` to `.env` and fill in your local values (never commit `.env` to Git):
+
+**Windows PowerShell:**
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Required environment variables:
+**macOS / Linux:**
 
-- `DATABASE_URL`: PostgreSQL connection string using the read-only application user (never `postgres` superuser), e.g.:
-  `postgresql+psycopg://querymate_app:<password>@localhost:5432/querymate_db`
-- `GOOGLE_API_KEY`: Your Google Gemini API key *(used in M4)*
-- `GEMINI_MODEL`: Target Gemini model identifier *(used in M4)*
+```bash
+cp .env.example .env
+```
 
-## Database Architecture (Milestone 2)
+#### Backend Variables (`.env`)
 
-QueryMate uses **PostgreSQL 17** (`querymate_db`) accessed via **SQLAlchemy 2.x** and the **Psycopg 3 (`psycopg`)** driver with connection pooling (`backend/config.py` and `backend/database.py`):
+The backend reads configuration from `.env` and environment variables via [backend/config.py](backend/config.py).
 
-- **Database Ownership & Least Privilege:** `postgres` owns `querymate_db` and creates the schema/seed data. The application connects as `querymate_app` (`LOGIN`, `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`) using `scram-sha-256` with only `CONNECT`, schema `USAGE`, and table `SELECT` permissions (plus `ALTER DEFAULT PRIVILEGES FOR ROLE postgres`).
-- **Connection Pooling & Safety:** `backend/database.py` creates a lazy pooled `Engine` (`pool_size=5`, `max_overflow=5`, `pool_pre_ping=True`), a shared `sessionmaker`, a `get_db()` dependency for FastAPI, and `check_database_connection()` with credential-scrubbed error handling.
-- **Idempotent Initialization:** [database/init.sql](database/init.sql) uses `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, natural `UNIQUE` constraints with `ON CONFLICT DO NOTHING` (`customers`, `products`), and `WHERE NOT EXISTS` checks (`orders`, `order_items`) so re-running initialization never drops tables, duplicates sample data, or overwrites existing records.
+**Required:**
 
-### Tables & Relationships
+| Variable | Description | Example / Format |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | PostgreSQL connection URL using the `postgresql+psycopg` driver and a **least-privilege read-only user** (never the `postgres` superuser). Percent-encode special characters in the password (for example, `@` → `%40`). | `postgresql+psycopg://querymate_app:<password>@localhost:5432/querymate_db` |
+| `GOOGLE_API_KEY` | Google Gemini API key (keep secret; never commit or share). | `<your_google_api_key>` |
+| `GEMINI_MODEL` | Explicit Gemini model identifier (no silent fallback). `.env.example` uses `gemini-3.5-flash-lite`. | `gemini-3.5-flash-lite` |
+
+**Optional (defaults shown):**
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `DB_SCHEMA` | `public` | Target PostgreSQL schema for introspection and query `search_path` |
+| `SCHEMA_CACHE_TTL_SECONDS` | `300` | In-memory schema cache TTL in seconds (`0` disables caching) |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `5` / `5` | SQLAlchemy connection-pool limits |
+| `DB_POOL_TIMEOUT` / `DB_POOL_RECYCLE` | `10` / `1800` | Pool wait timeout and connection recycle interval (seconds) |
+| `DB_CONNECT_TIMEOUT` | `5` | Psycopg connect timeout (seconds) |
+| `DB_ECHO` | `false` | Log SQLAlchemy SQL statements (keep `false` in normal use) |
+| `LLM_TIMEOUT_SECONDS` | `30.0` | Gemini request timeout (`0 < x <= 300`) |
+| `LLM_MAX_OUTPUT_TOKENS` | `2048` | Maximum tokens generated per Gemini call (`1..65536`) |
+| `LLM_MAX_ATTEMPTS` | `3` | Bounded Google SDK retry attempts (`1..6`) |
+| `LLM_TEMPERATURE` | `0.0` | Sampling temperature (`0.0..2.0`) |
+| `QUERY_TIMEOUT_MS` | `5000` | Server-side `statement_timeout` per query (`100..30000`) |
+| `QUERY_LOCK_TIMEOUT_MS` | `2000` | Server-side `lock_timeout` (`100..30000`) |
+| `QUERY_IDLE_TX_TIMEOUT_MS` | `10000` | Server-side `idle_in_transaction_session_timeout` (`500..60000`) |
+| `QUERY_MAX_ROWS` | `100` | Default maximum rows returned per query (`1..1000`) |
+| `QUERY_FETCH_BATCH_SIZE` | `100` | Server-side cursor batch size (`1..1000`) |
+| `QUERY_MAX_CONCURRENCY` | `4` | Maximum concurrent executed queries (`1..50`) |
+| `EXPLAIN_MAX_ROWS` | `25` | Maximum rows sent to Gemini for explanation (`1..200`) |
+| `EXPLAIN_MAX_CELL_CHARS` | `200` | Maximum characters per cell sent to Gemini (`20..2000`) |
+| `EXPLAIN_MAX_PAYLOAD_CHARS` | `12000` | Maximum explanation prompt size (`500..100000`) |
+| `API_CORS_ORIGINS` | `()` | Optional JSON array of explicit HTTP(S) origins (wildcard `*` rejected; not needed for Streamlit) |
+
+#### Frontend Variables (Process Environment Only)
+
+The Streamlit frontend ([frontend/config.py](frontend/config.py)) intentionally does **not** load `.env` and never reads `DATABASE_URL` or `GOOGLE_API_KEY`.
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `QUERYMATE_API_BASE_URL` | `http://127.0.0.1:8000` | FastAPI backend base URL (HTTP/HTTPS only, no embedded credentials) |
+| `QUERYMATE_API_HEALTH_TIMEOUT_SECONDS` | `5.0` | Read timeout for `GET /health` |
+| `QUERYMATE_API_SCHEMA_TIMEOUT_SECONDS` | `15.0` | Read timeout for `GET /api/v1/schema` |
+| `QUERYMATE_API_QUERY_TIMEOUT_SECONDS` | `90.0` | Read timeout for `POST /api/v1/query` (`5.0..180.0`) |
+| `QUERYMATE_HISTORY_MAX_ITEMS` | `20` | Maximum recent-query history entries stored in session state (`1..200`) |
+
+### 6. Database setup
+
+1. **Start PostgreSQL 17:**
+   - **Windows:** Ensure the `postgresql-x64-17` service is running (Services panel or `Get-Service postgresql-x64-17`).
+   - **macOS / Linux:** Start via your service manager (for example, `sudo systemctl start postgresql` or `brew services start postgresql@17`).
+
+2. **Connect as the `postgres` administrator** *(only to create the database, load [database/init.sql](database/init.sql), and grant least-privilege access — never use `postgres` in `.env`)*:
+
+   **Windows PowerShell:**
+
+   ```powershell
+   & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -h localhost -p 5432
+   ```
+
+   **macOS / Linux:**
+
+   ```bash
+   psql -U postgres -h localhost -p 5432
+   ```
+
+3. **Create the read-only application role, database, schema, and seed data inside `psql`:**
+
+   Passwords are entered interactively via `\password` so they are never placed in shell history.
+
+   ```sql
+   CREATE ROLE querymate_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+   \password querymate_app
+   CREATE DATABASE querymate_db;
+   \c querymate_db
+   \i database/init.sql
+   GRANT CONNECT ON DATABASE querymate_db TO querymate_app;
+   GRANT USAGE ON SCHEMA public TO querymate_app;
+   GRANT SELECT ON ALL TABLES IN SCHEMA public TO querymate_app;
+   ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+       GRANT SELECT ON TABLES TO querymate_app;
+   \q
+   ```
+
+   *(If you launched `psql` from outside the repository root, pass the relative or full path to `database/init.sql` using forward slashes `/`.)*
+
+4. **Verify connectivity with `querymate_app`** (after configuring `.env`):
+
+   ```powershell
+   .\venv\Scripts\python.exe -c "from backend.database import check_database_connection; print(check_database_connection())"
+   ```
+
+   The backend connects as `querymate_app` using SQLAlchemy connection pooling (`backend/database.py`), enforces read-only transactions (`SET TRANSACTION READ ONLY`) with `SET LOCAL` timeouts and restricted `search_path`, and never modifies database objects.
+
+### 7. Run the FastAPI backend
+
+From the project root:
+
+```powershell
+.\venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
+
+*(On macOS / Linux with `venv` activated: `uvicorn backend.main:app --host 127.0.0.1 --port 8000`.)*
+
+Backend URLs:
+- API base: `http://127.0.0.1:8000`
+- Swagger documentation: `http://127.0.0.1:8000/docs`
+- ReDoc: `http://127.0.0.1:8000/redoc`
+- Health (readiness & redacted LLM config): `http://127.0.0.1:8000/health`
+- Liveness (no database check): `http://127.0.0.1:8000/health/live`
+
+### 8. Run the Streamlit frontend
+
+The FastAPI backend and Streamlit frontend run as **independent processes**. Keep the backend running, open a **second terminal** in the project root, and run:
+
+```powershell
+.\venv\Scripts\python.exe -m streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+*(On macOS / Linux with `venv` activated: `streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501`.)*
+
+Frontend URL: `http://127.0.0.1:8501`
+
+If the FastAPI backend runs on a different host or port, set `QUERYMATE_API_BASE_URL` before launching Streamlit:
+
+**Windows PowerShell:**
+
+```powershell
+$env:QUERYMATE_API_BASE_URL = "http://127.0.0.1:8001"
+.\venv\Scripts\python.exe -m streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+**macOS / Linux:**
+
+```bash
+export QUERYMATE_API_BASE_URL="http://127.0.0.1:8001"
+streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+### 9. Using QueryMate
+
+1. Open `http://127.0.0.1:8501` in your browser.
+2. Check the **Backend API**, **Database**, and **AI Service** status indicators in the header (use **Refresh Status** as needed).
+3. Explore available tables, columns, keys, and relationships in the sidebar **Database Schema** panel (use **Refresh Schema** after schema changes).
+4. Enter a plain-English analytics question (or click an example prompt chip). Optionally expand **Advanced Options** to supply business context, row cap, timeout, explanation toggle, schema refresh, or extra PII-masked columns.
+5. Click **Run Query**.
+6. Review the generated, read-only validated SQL and validation badges (rejected or unvalidated SQL is never displayed).
+7. Inspect returned rows in the scrollable results table (default PII columns `email` and `phone` are masked as `[REDACTED]`).
+8. Read the AI-generated explanation and observations (if explanation generation is temporarily unavailable, your SQL and results remain visible).
+9. Click **Download CSV (masked)** to export already masked results with spreadsheet formula-injection neutralization.
+
+**Example question** (using the sample e-commerce schema: `customers`, `products`, `orders`, `order_items`):
+
+> `Show the top 5 customers by total spending excluding cancelled orders.`
+
+### 10. Running tests
+
+Run the test suite (live PostgreSQL integration tests require your local PostgreSQL instance and `.env`):
+
+```powershell
+.\venv\Scripts\python.exe -m pytest -q
+```
+
+Verify dependency integrity and bytecode compilation:
+
+```powershell
+.\venv\Scripts\python.exe -m pip check
+.\venv\Scripts\python.exe -m compileall -q backend frontend tests
+```
+
+*(On macOS / Linux with `venv` activated, use `python -m pytest -q`, `python -m pip check`, and `python -m compileall -q backend frontend tests`.)*
+
+### 11. Troubleshooting
+
+- **PostgreSQL connection failure:** Confirm the PostgreSQL 17 service is running on `localhost:5432`, verify `DATABASE_URL` uses `postgresql+psycopg://` (not `postgresql://`), confirm special characters in the password are percent-encoded, and verify `querymate_app` has `CONNECT`, schema `USAGE`, and table `SELECT` privileges.
+- **Missing or invalid Gemini API key:** Set both `GOOGLE_API_KEY` and an explicit `GEMINI_MODEL` in `.env` (no silent model fallback exists). Restart the FastAPI backend after editing `.env` so cached settings reload.
+- **FastAPI not responding:** Confirm Terminal 1 is running `uvicorn backend.main:app` with no startup errors and probe `http://127.0.0.1:8000/health/live`.
+- **Streamlit unable to connect to FastAPI:** Ensure the backend is running and verify `QUERYMATE_API_BASE_URL` matches the backend's scheme, host, and port (no trailing slash needed, no embedded credentials).
+- **Missing Python dependencies:** Confirm your virtual environment is activated and re-run `pip install -r requirements.txt` followed by `python -m pip check`.
+- **Port 8000 or 8501 already in use:** Stop the existing process occupying the port, or launch with an alternate port (`--port 8001` for Uvicorn + set `QUERYMATE_API_BASE_URL=http://127.0.0.1:8001` for Streamlit, or `--server.port 8502` for Streamlit).
+- **Database schema not found / empty schema:** Verify `database/init.sql` was executed inside `querymate_db`, confirm `DB_SCHEMA` matches your target schema (default `public`), and click **Refresh Schema** in the Streamlit sidebar.
+
+## Database Architecture & Sample Schema
+
+QueryMate uses **PostgreSQL 17** (`querymate_db`) initialized idempotently via [database/init.sql](database/init.sql) (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, and `WHERE NOT EXISTS` guards so re-running never drops tables or duplicates rows).
 
 | Table | Purpose | Primary Key | Key Constraints & Foreign Keys |
 | :--- | :--- | :--- | :--- |
@@ -96,58 +289,13 @@ QueryMate uses **PostgreSQL 17** (`querymate_db`) accessed via **SQLAlchemy 2.x*
 | `orders` | Order header, status, and `NUMERIC(12,2)` total | `order_id` | `FK (customer_id) -> customers`, valid status `CHECK`, `total_amount >= 0` |
 | `order_items` | Line items per order and product | `order_item_id` | `FK (order_id) -> orders`, `FK (product_id) -> products`, `quantity > 0`, `subtotal = ROUND(quantity * unit_price, 2)` |
 
-- `customers (1) ──< orders (many)`: Each order belongs to an existing customer (`ON DELETE RESTRICT`).
-- `orders (1) ──< order_items (many)`: Each order contains one or more line items (`ON DELETE CASCADE`).
-- `products (1) ──< order_items (many)`: Each line item references a catalog product (`ON DELETE RESTRICT`).
-
-### PostgreSQL Database & Application User Setup
-
-Connect as the `postgres` administrator in PowerShell *(passwords are entered privately via `psql` prompts)*:
-
-```powershell
-& "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -h localhost -p 5432
-```
-
-Run these administrative SQL commands inside `psql`:
-
-```sql
-CREATE ROLE querymate_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
-\password querymate_app
-CREATE DATABASE querymate_db;
-\c querymate_db
-\i C:/Users/91934/Documents/Projects/QueryMate/database/init.sql
-GRANT CONNECT ON DATABASE querymate_db TO querymate_app;
-GRANT USAGE ON SCHEMA public TO querymate_app;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO querymate_app;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-    GRANT SELECT ON TABLES TO querymate_app;
-\q
-```
-
-### Database Connectivity & Testing
-
-Verify connectivity using the `querymate_app` account (after creating `.env`):
-
-```powershell
-.\venv\Scripts\Activate.ps1
-python -c "from backend.database import check_database_connection; print(check_database_connection())"
-```
-
-Run unit tests (offline, no live DB required):
-
-```powershell
-pytest tests/test_database_unit.py -v
-```
-
-Run the complete M2 suite (unit + live PostgreSQL integration tests):
-
-```powershell
-pytest -v
-```
+- `customers (1) ──< orders (many)` (`ON DELETE RESTRICT`)
+- `orders (1) ──< order_items (many)` (`ON DELETE CASCADE`)
+- `products (1) ──< order_items (many)` (`ON DELETE RESTRICT`)
 
 ### Analytical Business Rule & Example SQL Queries
 
-> **Business Rule:** Orders include all five statuses (`pending`, `processing`, `shipped`, `delivered`, `cancelled`). By default, **revenue, monthly sales, top customer spending, and product/category revenue queries exclude `cancelled` orders** (`WHERE o.order_status <> 'cancelled'`). Separate order-status breakdown queries include all five statuses.
+> **Business Rule:** Orders include five statuses (`pending`, `processing`, `shipped`, `delivered`, `cancelled`). By default, **revenue, monthly sales, top customer spending, and product/category revenue queries exclude `cancelled` orders** (`WHERE o.order_status <> 'cancelled'`). Order-status breakdown queries include all five statuses.
 
 **1. Total Revenue (excluding cancelled orders):**
 
@@ -199,7 +347,7 @@ ORDER BY total_spent DESC
 LIMIT 5;
 ```
 
-**5. Order Status Distribution (includes all five statuses, including `cancelled`):**
+**5. Order Status Distribution (includes all five statuses):**
 
 ```sql
 SELECT order_status,
@@ -209,35 +357,6 @@ FROM orders
 GROUP BY order_status
 ORDER BY order_count DESC;
 ```
-
-## Running Locally (FastAPI Backend + Streamlit Frontend)
-
-The FastAPI backend and Streamlit frontend run as **independent processes**. The Streamlit frontend communicates exclusively with FastAPI over HTTP (`QUERYMATE_API_BASE_URL`) and never imports `backend.*`, connects to PostgreSQL, or reads `.env` secrets (`DATABASE_URL` / `GOOGLE_API_KEY`).
-
-**Terminal 1 – Start the FastAPI backend:**
-
-```powershell
-.\venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
-```
-
-- Liveness: `http://127.0.0.1:8000/health/live`
-- Readiness: `http://127.0.0.1:8000/health`
-- Interactive API docs: `http://127.0.0.1:8000/docs`
-
-**Terminal 2 – Start the Streamlit frontend:**
-
-```powershell
-# Optional: override the backend URL (defaults to http://127.0.0.1:8000)
-# $env:QUERYMATE_API_BASE_URL = "http://127.0.0.1:8000"
-.\venv\Scripts\python.exe -m streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
-```
-
-Open `http://127.0.0.1:8501` in your browser. Optional frontend environment variables:
-- `QUERYMATE_API_BASE_URL` (default `http://127.0.0.1:8000`, HTTP/HTTPS only, no embedded credentials)
-- `QUERYMATE_API_HEALTH_TIMEOUT_SECONDS` (default `5.0`)
-- `QUERYMATE_API_SCHEMA_TIMEOUT_SECONDS` (default `15.0`)
-- `QUERYMATE_API_QUERY_TIMEOUT_SECONDS` (default `90.0`, range `5.0..180.0`)
-- `QUERYMATE_HISTORY_MAX_ITEMS` (default `20`)
 
 ## Project Directory Structure
 
