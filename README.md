@@ -210,6 +210,35 @@ GROUP BY order_status
 ORDER BY order_count DESC;
 ```
 
+## Running Locally (FastAPI Backend + Streamlit Frontend)
+
+The FastAPI backend and Streamlit frontend run as **independent processes**. The Streamlit frontend communicates exclusively with FastAPI over HTTP (`QUERYMATE_API_BASE_URL`) and never imports `backend.*`, connects to PostgreSQL, or reads `.env` secrets (`DATABASE_URL` / `GOOGLE_API_KEY`).
+
+**Terminal 1 – Start the FastAPI backend:**
+
+```powershell
+.\venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
+
+- Liveness: `http://127.0.0.1:8000/health/live`
+- Readiness: `http://127.0.0.1:8000/health`
+- Interactive API docs: `http://127.0.0.1:8000/docs`
+
+**Terminal 2 – Start the Streamlit frontend:**
+
+```powershell
+# Optional: override the backend URL (defaults to http://127.0.0.1:8000)
+# $env:QUERYMATE_API_BASE_URL = "http://127.0.0.1:8000"
+.\venv\Scripts\python.exe -m streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+Open `http://127.0.0.1:8501` in your browser. Optional frontend environment variables:
+- `QUERYMATE_API_BASE_URL` (default `http://127.0.0.1:8000`, HTTP/HTTPS only, no embedded credentials)
+- `QUERYMATE_API_HEALTH_TIMEOUT_SECONDS` (default `5.0`)
+- `QUERYMATE_API_SCHEMA_TIMEOUT_SECONDS` (default `15.0`)
+- `QUERYMATE_API_QUERY_TIMEOUT_SECONDS` (default `90.0`, range `5.0..180.0`)
+- `QUERYMATE_HISTORY_MAX_ITEMS` (default `20`)
+
 ## Project Directory Structure
 
 ```text
@@ -220,19 +249,32 @@ QueryMate/
 │   ├── main.py
 │   ├── config.py
 │   ├── database.py
+│   ├── api/
+│   │   ├── dependencies.py
+│   │   ├── errors.py
+│   │   └── routes/
+│   │       ├── health.py
+│   │       ├── schema.py
+│   │       └── query.py
+│   ├── models/
 │   └── services/
-│       └── __init__.py
 │
 ├── frontend/
-│   └── app.py
+│   ├── __init__.py
+│   ├── app.py
+│   ├── config.py
+│   ├── api_client.py
+│   ├── state.py
+│   ├── validators.py
+│   ├── formatting.py
+│   ├── components/
+│   └── styles/
 │
 ├── database/
 │   └── init.sql
 │
 ├── tests/
-│   ├── __init__.py
-│   ├── test_database_unit.py
-│   └── test_database_integration.py
+│   └── ... (unit, integration, and Streamlit AppTest suites)
 │
 ├── docs/
 │   └── MILESTONE_TRACKER.md
@@ -251,9 +293,9 @@ QueryMate is developed incrementally across 10 planned milestones (tracked in [d
 2. **M2 – Database Integration**
 3. **M3 – Schema Introspection & Metadata Layer**
 4. **M4 – LLM Integration & NL-to-SQL Generation**
-5. **M5 – SQL Validation & Read-Only Guardrails**
-6. **M6 – Safe Query Execution & Result Explanation**
-7. **M7 – FastAPI Backend Endpoints**
-8. **M8 – Streamlit Frontend UI**
-9. **M9 – Automated Testing & Verification**
-10. **M10 – Polish, Performance & Deployment Readiness**
+5. **M5 – Natural Language to SQL Generation**
+6. **M6 – SQL Validation & Security**
+7. **M7 – Safe Query Execution & Result Explanation**
+8. **M8 – FastAPI Backend Endpoints**
+9. **M9 – Streamlit Frontend UI**
+10. **M10 – Automated Testing, Polish & Deployment Readiness**
