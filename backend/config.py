@@ -48,6 +48,16 @@ class Settings(BaseSettings):
     llm_max_attempts: int = Field(default=3, ge=1, le=6)
     llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
 
+    query_timeout_ms: int = Field(default=5000, ge=100, le=30_000)
+    query_lock_timeout_ms: int = Field(default=2000, ge=100, le=30_000)
+    query_idle_tx_timeout_ms: int = Field(default=10_000, ge=500, le=60_000)
+    query_max_rows: int = Field(default=100, ge=1, le=1000)
+    query_fetch_batch_size: int = Field(default=100, ge=1, le=1000)
+    query_max_concurrency: int = Field(default=4, ge=1, le=50)
+    explain_max_rows: int = Field(default=25, ge=1, le=200)
+    explain_max_cell_chars: int = Field(default=200, ge=20, le=2000)
+    explain_max_payload_chars: int = Field(default=12_000, ge=500, le=100_000)
+
     @field_validator("db_schema")
     @classmethod
     def _validate_db_schema(cls, value: str) -> str:

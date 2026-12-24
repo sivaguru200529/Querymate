@@ -24,6 +24,16 @@ from backend.services.nl2sql_service import (
     NL2SQLService,
     generate_sql_from_question,
 )
+from backend.services.query_executor import (
+    QueryExecutionInputError,
+    QueryExecutor,
+    execute_validated_query,
+)
+from backend.services.result_explainer import (
+    ResultExplainer,
+    ResultExplanationInputError,
+    explain_query_result,
+)
 from backend.services.schema_introspector import (
     SchemaIntrospector,
     clear_schema_cache,
@@ -55,6 +65,10 @@ __all__ = [
     "NL2SQLPromptBundle",
     "NL2SQLResponseError",
     "NL2SQLService",
+    "QueryExecutionInputError",
+    "QueryExecutor",
+    "ResultExplainer",
+    "ResultExplanationInputError",
     "SQLValidationError",
     "SQLValidator",
     "SchemaContextSerializer",
@@ -62,6 +76,8 @@ __all__ = [
     "build_nl2sql_prompts",
     "clear_schema_cache",
     "create_gemini_service",
+    "execute_validated_query",
+    "explain_query_result",
     "generate_sql_from_question",
     "get_schema_metadata",
     "sanitize_llm_error_message",
