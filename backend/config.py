@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     explain_max_rows: int = Field(default=25, ge=1, le=200)
     explain_max_cell_chars: int = Field(default=200, ge=20, le=2000)
     explain_max_payload_chars: int = Field(default=12_000, ge=500, le=100_000)
+    api_cors_origins: tuple[str, ...] = ()
 
     @field_validator("db_schema")
     @classmethod
@@ -66,6 +67,27 @@ class Settings(BaseSettings):
         if not cleaned:
             raise ValueError("db_schema must be a non-empty schema name.")
         return cleaned
+
+    @field_validator("api_cors_origins")
+    @classmethod
+    def _validate_api_cors_origins(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """Validate explicit HTTP(S) CORS origins and reject wildcard entries."""
+        deduped: list[str] = []
+        for raw_origin in value:
+            cleaned = raw_origin.strip().rstrip("/")
+            if not cleaned:
+                raise ValueError("api_cors_origins must not contain empty entries.")
+            if cleaned == "*":
+                raise ValueError(
+                    "Wildcard '*' origin is not allowed in api_cors_origins."
+                )
+            if not (cleaned.startswith("http://") or cleaned.startswith("https://")):
+                raise ValueError(
+                    "api_cors_origins entries must start with 'http://' or 'https://'."
+                )
+            if cleaned not in deduped:
+                deduped.append(cleaned)
+        return tuple(deduped)
 
     def get_validated_database_url(self) -> URL:
         """Validate and return the SQLAlchemy URL using the psycopg driver.
