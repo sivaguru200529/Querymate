@@ -14,6 +14,10 @@ from starlette.responses import Response
 from backend.api.dependencies import AppServices
 from backend.api.errors import DEFAULT_REQUEST_ID_HEADER, register_exception_handlers
 from backend.api.routes import health_router, query_router, schema_router
+from backend.api.security import (
+    AccessGateAndRateLimitMiddleware,
+    RequestBodySizeLimitMiddleware,
+)
 from backend.config import Settings, get_settings
 
 APP_TITLE = "QueryMate API"
@@ -81,16 +85,28 @@ def create_app(
     fastapi_app.state.settings = active_settings
     fastapi_app.state.services = services
 
+    # Starlette executes last-added middleware outermost:
+    # RequestIDMiddleware -> CORSMiddleware -> RequestBodySizeLimitMiddleware
+    # -> AccessGateAndRateLimitMiddleware -> FastAPI routers.
+    fastapi_app.add_middleware(
+        AccessGateAndRateLimitMiddleware,
+        settings=active_settings,
+    )
+    fastapi_app.add_middleware(
+        RequestBodySizeLimitMiddleware,
+        max_body_bytes=active_settings.api_max_request_body_bytes,
+    )
+
     if active_settings.api_cors_origins:
         origins = list(active_settings.api_cors_origins)
-        if "*" in origins:
+        if any("*" in origin for origin in origins):
             raise ValueError("Wildcard '*' CORS origin is forbidden.")
         fastapi_app.add_middleware(
             CORSMiddleware,
             allow_origins=origins,
             allow_credentials=True,
             allow_methods=["GET", "POST", "OPTIONS"],
-            allow_headers=["Content-Type", DEFAULT_REQUEST_ID_HEADER],
+            allow_headers=["Authorization", "Content-Type", DEFAULT_REQUEST_ID_HEADER],
             expose_headers=[DEFAULT_REQUEST_ID_HEADER],
         )
 

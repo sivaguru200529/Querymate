@@ -81,8 +81,8 @@ def _format_safe_connection_error(
 
     if "password authentication failed" in lowered or "fe_sendauth" in lowered:
         return (
-            "PostgreSQL authentication failed. Verify the application username "
-            "and password in your local .env file."
+            "PostgreSQL authentication failed. Verify the configured application "
+            "username and password."
         )
     if "does not exist" in lowered and "database" in lowered:
         return (
@@ -98,8 +98,8 @@ def _format_safe_connection_error(
         or "connection to server" in lowered
     ):
         return (
-            "Unable to connect to the PostgreSQL server. Ensure the local "
-            "postgresql-x64-17 service is running on the configured host and port."
+            "Unable to connect to the PostgreSQL server. Verify the database "
+            "service is running and reachable on the configured host and port."
         )
 
     return f"Database operation failed: {sanitized}"

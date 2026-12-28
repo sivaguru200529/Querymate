@@ -1,16 +1,20 @@
 """Application settings and environment configuration for QueryMate."""
 
 from functools import lru_cache
+import json
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = PROJECT_ROOT / ".env"
+
+_MIN_API_ACCESS_TOKEN_LENGTH = 16
 
 
 class DatabaseConfigError(ValueError):
@@ -19,6 +23,10 @@ class DatabaseConfigError(ValueError):
 
 class LLMConfigError(ValueError):
     """Raised when Gemini LLM configuration is missing or invalid."""
+
+
+class SecurityConfigError(ValueError):
+    """Raised when API access-control or security configuration is invalid."""
 
 
 class Settings(BaseSettings):
@@ -57,7 +65,15 @@ class Settings(BaseSettings):
     explain_max_rows: int = Field(default=25, ge=1, le=200)
     explain_max_cell_chars: int = Field(default=200, ge=20, le=2000)
     explain_max_payload_chars: int = Field(default=12_000, ge=500, le=100_000)
-    api_cors_origins: tuple[str, ...] = ()
+    api_cors_origins: Annotated[tuple[str, ...], NoDecode] = ()
+    api_access_token: SecretStr | None = Field(default=None, alias="API_ACCESS_TOKEN")
+    api_rate_limit_enabled: bool = False
+    api_rate_limit_query_per_minute: int = Field(default=10, ge=1, le=600)
+    api_rate_limit_schema_per_minute: int = Field(default=30, ge=1, le=600)
+    api_rate_limit_auth_failures_per_minute: int = Field(default=10, ge=1, le=600)
+    api_rate_limit_max_clients: int = Field(default=1000, ge=10, le=100_000)
+    api_trust_proxy_headers: bool = False
+    api_max_request_body_bytes: int = Field(default=65_536, ge=1024, le=10_485_760)
 
     @field_validator("db_schema")
     @classmethod
@@ -68,6 +84,33 @@ class Settings(BaseSettings):
             raise ValueError("db_schema must be a non-empty schema name.")
         return cleaned
 
+    @field_validator("api_cors_origins", mode="before")
+    @classmethod
+    def _parse_api_cors_origins(cls, value: Any) -> Any:
+        """Accept JSON array strings, comma-separated strings, or sequences."""
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return ()
+            if raw.startswith("["):
+                try:
+                    parsed = json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(
+                        "API_CORS_ORIGINS JSON array could not be parsed."
+                    ) from exc
+                if not isinstance(parsed, list) or not all(
+                    isinstance(item, str) for item in parsed
+                ):
+                    raise ValueError(
+                        "API_CORS_ORIGINS JSON value must be an array of origin strings."
+                    )
+                return tuple(parsed)
+            return tuple(raw.split(","))
+        return value
+
     @field_validator("api_cors_origins")
     @classmethod
     def _validate_api_cors_origins(cls, value: tuple[str, ...]) -> tuple[str, ...]:
@@ -77,14 +120,33 @@ class Settings(BaseSettings):
             cleaned = raw_origin.strip().rstrip("/")
             if not cleaned:
                 raise ValueError("api_cors_origins must not contain empty entries.")
-            if cleaned == "*":
+            if "*" in cleaned:
                 raise ValueError(
                     "Wildcard '*' origin is not allowed in api_cors_origins."
                 )
-            if not (cleaned.startswith("http://") or cleaned.startswith("https://")):
+            parsed = urlsplit(cleaned)
+            if parsed.scheme not in ("http", "https"):
                 raise ValueError(
                     "api_cors_origins entries must start with 'http://' or 'https://'."
                 )
+            if not parsed.hostname:
+                raise ValueError(
+                    "api_cors_origins entries must include a valid hostname."
+                )
+            if parsed.username is not None or parsed.password is not None:
+                raise ValueError(
+                    "api_cors_origins entries must not include embedded credentials."
+                )
+            if parsed.path or parsed.query or parsed.fragment:
+                raise ValueError(
+                    "api_cors_origins entries must not include a path, query, or fragment."
+                )
+            try:
+                _ = parsed.port
+            except ValueError as exc:
+                raise ValueError(
+                    "api_cors_origins entries must specify a valid port."
+                ) from exc
             if cleaned not in deduped:
                 deduped.append(cleaned)
         return tuple(deduped)
@@ -101,7 +163,7 @@ class Settings(BaseSettings):
         )
         if not raw_value:
             raise DatabaseConfigError(
-                "DATABASE_URL is not configured. Set it in your local .env file."
+                "DATABASE_URL is not configured. Set it in your environment or local .env file."
             )
 
         try:
@@ -143,7 +205,7 @@ class Settings(BaseSettings):
         )
         if not raw_key:
             raise LLMConfigError(
-                "GOOGLE_API_KEY is not configured. Set it in your local .env file."
+                "GOOGLE_API_KEY is not configured. Set it in your environment or local .env file."
             )
         if any(char.isspace() for char in raw_key):
             raise LLMConfigError(
@@ -157,9 +219,31 @@ class Settings(BaseSettings):
         if not model_name:
             raise LLMConfigError(
                 "GEMINI_MODEL is not configured. Set an explicit Gemini model "
-                "identifier in your local .env file."
+                "identifier in your environment or local .env file."
             )
         return model_name
+
+    def get_validated_api_access_token(self) -> SecretStr | None:
+        """Return the validated shared demo access token, or None when disabled.
+
+        Never includes token material in raised error messages.
+        """
+        raw_token = (
+            self.api_access_token.get_secret_value().strip()
+            if self.api_access_token is not None
+            else ""
+        )
+        if not raw_token:
+            return None
+        if any(ord(char) <= 32 or ord(char) >= 127 for char in raw_token):
+            raise SecurityConfigError(
+                "API_ACCESS_TOKEN has an invalid format and must use printable ASCII without whitespace."
+            )
+        if len(raw_token) < _MIN_API_ACCESS_TOKEN_LENGTH:
+            raise SecurityConfigError(
+                f"API_ACCESS_TOKEN must be at least {_MIN_API_ACCESS_TOKEN_LENGTH} characters long."
+            )
+        return SecretStr(raw_token)
 
     def get_safe_llm_summary(self) -> dict[str, Any]:
         """Return redacted LLM configuration diagnostics safe for logs and health checks."""
