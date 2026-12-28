@@ -310,6 +310,28 @@ class TestFormattingAndCSVSafety:
         )
         assert "Traceback" not in format_api_error_message(unknown)
 
+    @pytest.mark.parametrize(
+        ("code", "status_code", "expected_snippet"),
+        [
+            ("UNAUTHORIZED", 401, "Authentication is required"),
+            ("PAYLOAD_TOO_LARGE", 413, "too large"),
+            ("RATE_LIMITED", 429, "Too many requests"),
+        ],
+    )
+    def test_m13_security_error_codes_use_safe_friendly_messages(
+        self, code: str, status_code: int, expected_snippet: str
+    ) -> None:
+        err = FrontendAPIError(
+            code=code,
+            message="LEAKED_BEARER_TOKEN_SHOULD_NOT_APPEAR",
+            status_code=status_code,
+            request_id="req_m13_sec_1",
+        )
+        rendered = format_api_error_message(err)
+        assert expected_snippet in rendered
+        assert "req_m13_sec_1" in rendered
+        assert "LEAKED_BEARER_TOKEN_SHOULD_NOT_APPEAR" not in rendered
+
 
 class TestFrontendSessionState:
     def test_initialize_state_sets_defaults_without_secrets(self) -> None:

@@ -131,3 +131,28 @@ This document tracks development progress across all 10 planned milestones for *
   - Live Gemini API execution is excluded from automated CI/regression tests (Gemini HTTP transport is mocked).
   - Streamlit `AppTest` runs headlessly without a full browser DOM/JS E2E runner.
   - `schema_cache_ttl_seconds=0` disables caching so M5 re-introspects after route priming; M3 introspects base tables only (views excluded); `POST /api/v1/query/generate` remains deferred; `LICENSE` file is not yet added.
+
+---
+
+## Cloud Deployment Program (M11–M17)
+
+Tracked separately from the original M1–M10 local application roadmap (see [CLOUD_DEPLOYMENT_PLAN.md](CLOUD_DEPLOYMENT_PLAN.md)):
+
+| Milestone | Title | Scope Summary | Status |
+| :--- | :--- | :--- | :--- |
+| **M11** | Repository Audit & Cloud Deployment Design | Read-only repository audit, OpenAPI contract doc, cloud architecture (Supabase + Render + future Vercel Next.js BFF), and M12–M17 plan | COMPLETED |
+| **M12** | Supabase PostgreSQL Cloud Database Migration | Verified local backup, Data API disabled, default ACL lockdown, `pg_restore` of 4 tables / 146 rows, least-privilege `querymate_app` + RLS + `25006`/`42501` verification | COMPLETED |
+| **M13** | FastAPI Backend Deployment on Render | `.python-version` (`3.13.5`), lean 55-package `requirements-backend.txt`, opt-in shared demo gate (`API_ACCESS_TOKEN`), rate limiting, `64 KB` body-size middleware, strict CORS, security threat model, Render runbook/inventory, live Render HTTPS backend deployed | PARTIALLY COMPLETED |
+| **M14** | Next.js Frontend Development (`web/`) | Modern React/TypeScript/Tailwind UI + optional BFF holding `API_ACCESS_TOKEN` | PLANNED |
+| **M15** | Vercel Deployment & Integration | Deploy `web/` to Vercel wired to Render backend over HTTPS | PLANNED |
+| **M16** | Cloud Integration, Security & Regression Testing | Full cloud QA, security, and CI validation across Python and Next.js | PLANNED |
+| **M17** | Documentation & Release Readiness | Final cloud docs, demo guide, and tagged release | PLANNED |
+
+### M11–M13 Notes
+
+- **M11 (`74f671e`):** Produced `M11_REPOSITORY_AUDIT.md`, `API_CONTRACT.md`, `CLOUD_ARCHITECTURE.md`, and `CLOUD_DEPLOYMENT_PLAN.md`.
+- **M12 (`26178c6`):** Migrated PostgreSQL `17.12` schema and `146` rows (`customers=22`, `products=16`, `orders=36`, `order_items=72`) to Supabase Session Pooler (`:5432`, TLS). Verified `querymate_app` (`NOSUPERUSER`, `NOBYPASSRLS`, `SELECT`-only + RLS, Layer A `25006` + Layer B `42501`), Data API OFF, and zero `SET LOCAL` leakage (`M12_STAGE4_EXECUTION_REPORT.md`). Local `querymate_db` and `.dump` backup preserved.
+- **M13 (`23a423d` + live verification):**
+  - *Completed:* Stages 1–5 docs (`M13_STAGE1_DEPLOYMENT_READINESS_AUDIT.md`, `M13_STAGE3_CLEAN_ENVIRONMENT_VERIFICATION.md`, `M13_STAGE4_SECURITY_THREAT_MODEL.md`, `M13_STAGE5_ENVIRONMENT_VARIABLE_INVENTORY.md`, `M13_STAGE5_RENDER_DEPLOYMENT_RUNBOOK.md`), clean Python `3.13.5` venv install (`55/55` packages), Render startup & graceful shutdown checks, opt-in security middleware (`backend/api/security.py`), `urlsplit` CORS validation, structured secret-free security logs, and `543` passing automated tests (`462` unit, `80` integration, `1` E2E) prior to Priority 2 frontend error-message additions.
+  - *Verified live on `https://querymate-ta1h.onrender.com` (`2026-12-28T10:14:38Z`):* TLSv1.3, `GET /health/live` (`200`), `GET /health` (`200`, `database.status="ok"`, `llm.api_key_configured=true`, `gemini-3.5-flash-lite`), `GET /openapi.json` (`200`, 4 routes), `GET /api/v1/schema` missing/dummy token (`401`), `POST /api/v1/query` oversized `65,537` bytes (`413`), `OPTIONS` untrusted origin (`405`, no wildcard CORS), and auth-failure throttling (`429`, `Retry-After: 35`).
+  - *Remaining to close M13 (`BLOCKED` — missing local `API_ACCESS_TOKEN` and Chrome DevTools Render Dashboard access):* Live authenticated `GET /api/v1/schema` (`200`), live authenticated `POST /api/v1/query` (real Gemini + SQLGlot + read-only execution + PII masking + explanation + unsafe rejection + authenticated `429` limits), and Render Dashboard confirmation (commit `23a423d`, Python `3.13.5`, `1` instance, `DATABASE_URL` uses `querymate_app`, `API_TRUST_PROXY_HEADERS=false`, RAM `<512 MB`, secret-free logs).

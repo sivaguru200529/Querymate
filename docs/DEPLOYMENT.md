@@ -1,6 +1,6 @@
 # QueryMate — Deployment & CI Guide
 
-> **Security Notice:** QueryMate does **not** currently include public-user authentication or per-IP rate limiting. This deployment setup is intended for **controlled local or private demo environments only**. Do **not** expose QueryMate directly to the public internet without adding authentication, reverse-proxy/gateway protection, HTTPS, and rate limiting.
+> **Security Notice:** QueryMate now includes **opt-in** M13 cloud API security controls (`API_ACCESS_TOKEN` shared demo gate, `API_RATE_LIMIT_ENABLED` process-local rate limiting/auth-failure throttling, and default `64 KB` request-body size limits). They remain **disabled by default** for local development/Docker Compose and do **not** provide individual user accounts/OAuth. For Native Python cloud deployments on Render, see [M13_STAGE5_RENDER_DEPLOYMENT_RUNBOOK.md](M13_STAGE5_RENDER_DEPLOYMENT_RUNBOOK.md) and [M13_STAGE5_ENVIRONMENT_VARIABLE_INVENTORY.md](M13_STAGE5_ENVIRONMENT_VARIABLE_INVENTORY.md).
 
 ---
 
@@ -66,7 +66,11 @@ Copy `.env.example` to `.env` in the repository root and fill in real values pri
 | `EXPLAIN_MAX_ROWS` | `25` | Max rows sent to Gemini for explanation |
 | `EXPLAIN_MAX_CELL_CHARS` | `200` | Max chars per cell sent to Gemini |
 | `EXPLAIN_MAX_PAYLOAD_CHARS` | `12000` | Max explanation prompt size |
-| `API_CORS_ORIGINS` | `()` | JSON array of explicit HTTP(S) origins (no `*`; not needed for Streamlit) |
+| `API_CORS_ORIGINS` | `()` | JSON array or comma-separated explicit HTTP(S) origins (wildcards/paths rejected; not needed for Streamlit) |
+| `API_ACCESS_TOKEN` | `None` | Optional server-side shared demo Bearer secret (`>=16` printable ASCII chars; required for public demos) |
+| `API_RATE_LIMIT_ENABLED` | `false` | Enables process-local per-client rate limiting and auth-failure throttling (`QUERY=10/min`, `SCHEMA=30/min`, `AUTH_FAILURES=10/min`, `MAX_CLIENTS=1000`) |
+| `API_TRUST_PROXY_HEADERS` | `false` | Keep `false` until reverse-proxy `X-Forwarded-For` topology is verified live |
+| `API_MAX_REQUEST_BODY_BYTES` | `65536` | Strict cap on declared and streamed/chunked HTTP request body bytes (`413`) |
 
 ### Optional Frontend Variables
 
@@ -128,7 +132,7 @@ docker compose up -d --build
 docker compose down
 ```
 
-Note: `compose.yaml` binds ports strictly to `127.0.0.1` (`127.0.0.1:8000` and `127.0.0.1:8501`) to avoid unintentionally exposing demo services on LAN interfaces.
+Note: `compose.yaml` binds ports strictly to `127.0.0.1` (`127.0.0.1:8000` and `127.0.0.1:8501`) to avoid unintentionally exposing demo services on LAN interfaces. `Dockerfile.backend` intentionally installs `requirements.txt` and binds port `8000` for local Compose compatibility; Render Native Python deployments use `requirements-backend.txt` and `$PORT` (see [M13_STAGE5_RENDER_DEPLOYMENT_RUNBOOK.md](M13_STAGE5_RENDER_DEPLOYMENT_RUNBOOK.md)).
 
 ---
 
@@ -199,8 +203,8 @@ Standard CI runs completely offline with zero secrets, zero live PostgreSQL inst
 - **Defense-in-depth SQL controls:** SQLGlot PostgreSQL AST allowlist/denylist, schema-aware validation, `SET TRANSACTION READ ONLY`, `SET LOCAL` timeouts and `search_path`, and `max_rows` cursor caps remain active in the containerized backend.
 - **PII masking:** `email` and `phone` (plus optional caller-specified columns) are masked as `[REDACTED]` in both Gemini explanation inputs and HTTP API `execution.rows`.
 - **Runtime secrets & non-root containers:** Both Dockerfiles run as non-root `appuser`, copy only required code, set `no-new-privileges:true`, and exclude `.env` via `.dockerignore`. Secrets are injected strictly at runtime.
-- **Public internet exposure warning:** QueryMate **lacks end-user authentication and per-IP rate limiting** on `POST /api/v1/query`. Before deploying publicly, place it behind an authenticating reverse proxy / API gateway enforcing **HTTPS/TLS**, **user authentication**, **rate limiting** (to protect Gemini quota and PostgreSQL), **private database networking**, and **explicit `API_CORS_ORIGINS`** if accessed by browser JavaScript clients.
-- **Safe server logging:** Unexpected `500` errors log structured `request_id`, `error_type`, method, path, and status code without exception messages, query strings, credentials, or SQL.
+- **Public internet exposure guidance:** M13 adds opt-in single-instance protections (`API_ACCESS_TOKEN`, `API_RATE_LIMIT_ENABLED=true`, `API_MAX_REQUEST_BODY_BYTES=65536`, strict `API_CORS_ORIGINS`, `API_TRUST_PROXY_HEADERS=false`). Because `API_ACCESS_TOKEN` is a **shared demo secret** (not per-user auth) and limiters are process-local, keep Render single-instance, never expose `API_ACCESS_TOKEN` to browser JS (`NEXT_PUBLIC_*`), enforce HTTPS/TLS, and monitor Gemini quota/billing alerts. See [M13_STAGE4_SECURITY_THREAT_MODEL.md](M13_STAGE4_SECURITY_THREAT_MODEL.md).
+- **Safe server logging:** Unexpected `500` errors log structured `request_id`, `error_type`, method, path, and status code without exception messages, query strings, credentials, or SQL; `querymate.api.security` logs `400`/`401`/`413`/`429` events with a truncated SHA-256 `client_ref` only.
 
 ---
 

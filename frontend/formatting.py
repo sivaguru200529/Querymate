@@ -18,6 +18,15 @@ _DANGEROUS_CSV_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@", "\t", "\r")
 _FRIENDLY_ERROR_MESSAGES: dict[str, str] = {
     "INVALID_REQUEST": "Please review your query inputs and try again.",
     "INVALID_INPUT": "The submitted request could not be accepted as written.",
+    "UNAUTHORIZED": (
+        "Authentication is required to access the QueryMate backend API."
+    ),
+    "PAYLOAD_TOO_LARGE": (
+        "The request payload is too large. Please shorten your question or context and try again."
+    ),
+    "RATE_LIMITED": (
+        "Too many requests were sent in a short time. Please wait briefly and try again."
+    ),
     "SQL_VALIDATION_FAILED": (
         "The generated query did not pass read-only safety and schema checks, "
         "so it was not executed."

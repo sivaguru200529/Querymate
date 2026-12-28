@@ -41,7 +41,8 @@ flowchart LR
 - **Defense-in-Depth SQL Controls:** Single-statement enforcement, comment rejection, strict AST allowlist/denylist, function allowlist, complexity limits, and schema-aware resolution before any DB call.
 - **Transaction & Resource Safeguards:** `SET TRANSACTION READ ONLY`, `SET LOCAL` statement/lock/idle-tx timeouts, restricted `search_path`, `max_rows` cursor caps, and bounded concurrency semaphore.
 - **PII Masking & Safe Exports:** Case-insensitive `[REDACTED]` masking of `email`, `phone`, and caller-specified columns, plus spreadsheet formula-injection neutralization in CSV downloads.
-- **Secret Hygiene & Sanitized Errors:** `.env` excluded from Git and Docker images, non-root containers with `no-new-privileges:true` and loopback port bindings, `X-Request-ID` correlation, redacted error responses (never echoing rejected SQL or credentials), and secret-free `500` error logging.
+- **Secret Hygiene & Sanitized Errors:** `.env` excluded from Git and Docker images, non-root containers with `no-new-privileges:true` and loopback port bindings, `X-Request-ID` correlation, redacted error responses (never echoing rejected SQL or credentials), and secret-free `500` and security event logging (`querymate.api.security`).
+- **Opt-In Cloud API Security Controls (M13):** Optional server-side shared demo access gate (`API_ACCESS_TOKEN`, constant-time Bearer check), bounded per-client sliding-window rate limiting and auth-failure throttling (`API_RATE_LIMIT_ENABLED`), strict `64 KB` request-body size limits (`API_MAX_REQUEST_BODY_BYTES`), and `urlsplit`-validated explicit CORS origins (`API_CORS_ORIGINS`; wildcards rejected). Disabled by default locally to keep Streamlit workflows unchanged.
 
 ## Technology Stack
 
@@ -162,7 +163,11 @@ The backend reads configuration from `.env` and environment variables via [backe
 | `EXPLAIN_MAX_ROWS` | `25` | Maximum rows sent to Gemini for explanation (`1..200`) |
 | `EXPLAIN_MAX_CELL_CHARS` | `200` | Maximum characters per cell sent to Gemini (`20..2000`) |
 | `EXPLAIN_MAX_PAYLOAD_CHARS` | `12000` | Maximum explanation prompt size (`500..100000`) |
-| `API_CORS_ORIGINS` | `()` | Optional JSON array of explicit HTTP(S) origins (wildcard `*` rejected; not needed for Streamlit) |
+| `API_CORS_ORIGINS` | `()` | Optional JSON array or comma-separated explicit HTTP(S) origins (wildcards and paths rejected; not needed for Streamlit) |
+| `API_ACCESS_TOKEN` | `None` | Optional server-side shared demo Bearer secret (`>=16` printable ASCII chars; disabled locally, required for public demos) |
+| `API_RATE_LIMIT_ENABLED` | `false` | Enables process-local per-client rate limiting and auth-failure throttling (`API_RATE_LIMIT_QUERY_PER_MINUTE=10`, `SCHEMA=30`, `AUTH_FAILURES=10`, `MAX_CLIENTS=1000`) |
+| `API_TRUST_PROXY_HEADERS` | `false` | Keep `false` unless reverse-proxy `X-Forwarded-For` topology is verified live |
+| `API_MAX_REQUEST_BODY_BYTES` | `65536` | Strict cap on declared and streamed/chunked HTTP request bodies (`413 PAYLOAD_TOO_LARGE`) |
 
 #### Frontend Variables (Process Environment Only)
 
@@ -418,6 +423,7 @@ QueryMate/
 │   ├── api/
 │   │   ├── dependencies.py
 │   │   ├── errors.py
+│   │   ├── security.py
 │   │   └── routes/
 │   │       ├── health.py
 │   │       ├── schema.py
@@ -446,7 +452,9 @@ QueryMate/
 │
 ├── docs/
 │   ├── DEPLOYMENT.md
-│   └── MILESTONE_TRACKER.md
+│   ├── MILESTONE_TRACKER.md
+│   ├── CLOUD_DEPLOYMENT_PLAN.md
+│   └── M11–M13 audit, Supabase, security & Render runbook docs
 │
 ├── .github/
 │   └── workflows/
@@ -455,22 +463,24 @@ QueryMate/
 ├── .dockerignore
 ├── .env.example
 ├── .gitignore
+├── .python-version
 ├── compose.yaml
 ├── Dockerfile.backend
 ├── Dockerfile.frontend
 ├── pytest.ini
 ├── requirements.txt
+├── requirements-backend.txt
 ├── requirements-frontend.txt
 └── README.md
 ```
 
 ## Limitations
 
-- **Not hardened for unrestricted public internet exposure:** QueryMate does not currently include end-user authentication or per-IP rate limiting on `POST /api/v1/query`. Run it locally or behind an authenticating reverse proxy / API gateway with HTTPS and rate limiting (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
-- **CI execution scope:** `.github/workflows/ci.yml` runs offline checks and unit tests only and has been validated locally; remote GitHub Actions execution is verified only after pushing to GitHub.
+- **No per-user authentication (shared demo gate only):** M13 adds an opt-in server-side shared demo Bearer token (`API_ACCESS_TOKEN`), process-local rate limiting, and `64 KB` body-size enforcement for single-instance Render deployment. For local development these remain off by default; individual user accounts, OAuth, and distributed (Redis/gateway) rate limiting are not yet implemented (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/M13_STAGE4_SECURITY_THREAT_MODEL.md](docs/M13_STAGE4_SECURITY_THREAT_MODEL.md)).
+- **CI execution scope:** `.github/workflows/ci.yml` runs offline checks and unit tests only; live PostgreSQL integration and E2E suites run locally against `querymate_db` (never against Supabase).
 - **Browser & live LLM coverage:** Automated frontend tests use headless Streamlit `AppTest` (not a full browser DOM/JS runner), and automated backend/E2E tests mock Gemini HTTP responses to avoid unapproved API charges.
 - **Schema scope:** M3 introspects PostgreSQL base tables in one target schema at a time (views are excluded).
-- **No cloud deployment:** Docker Compose artifacts are verified locally for demo use; no cloud infrastructure has been provisioned.
+- **Cloud deployment status:** Supabase PostgreSQL (`M12`) is migrated and verified read-only (`querymate_app`), and the FastAPI backend (`M13`) is deployed on Render Native Python `3.13.5` (lean `requirements-backend.txt`). Final M13 closure awaits live authenticated `POST /api/v1/query` verification and Render Dashboard checks; Next.js frontend deployment (`M14–M15`) has not yet started.
 
 ## Development Milestone Overview
 
@@ -486,3 +496,9 @@ QueryMate is developed incrementally across 10 planned milestones (tracked in [d
 8. **M8 – FastAPI Backend Endpoints**
 9. **M9 – Streamlit Frontend UI**
 10. **M10 – Automated Testing, Polish & Deployment Readiness**
+
+**Cloud Deployment Program (M11–M17, see [docs/CLOUD_DEPLOYMENT_PLAN.md](docs/CLOUD_DEPLOYMENT_PLAN.md)):**
+- **M11 – Repository Audit & Cloud Deployment Design** (`COMPLETED`)
+- **M12 – Supabase PostgreSQL Cloud Database Migration** (`COMPLETED`)
+- **M13 – FastAPI Backend Deployment on Render** (`PARTIALLY COMPLETED` — live Render HTTPS healthy, DB-connected, `401`/`413`/`429` active; authenticated live `POST /api/v1/query` and Render Dashboard confirmation pending)
+- **M14–M17 – Next.js Frontend, Vercel Deployment, Cloud QA & Release Docs** (`PLANNED`)
