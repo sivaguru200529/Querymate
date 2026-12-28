@@ -545,6 +545,169 @@ class TestQueryWorkflowAndResults:
         submit_btn = next(b for b in at.button if b.label == "Run Query")
         assert submit_btn.disabled is True
 
+    def test_advanced_options_forwarded_to_run_query_and_skipped_explanation(
+        self,
+    ) -> None:
+        skipped_resp = _sample_success_response(
+            request_id="req_adv_1",
+            explanation_status="skipped",
+            masked_columns=("email", "tax_id"),
+        )
+        fake = _FakeAPIClient(queries=[skipped_resp])
+        at = _make_app_test(fake).run()
+
+        at.text_area(key=STATE_CURRENT_QUESTION).input("Show customer totals")
+        at.text_area(key="adv_business_context").input("Exclude cancelled orders.")
+        at.number_input(key="adv_max_rows").set_value(25)
+        at.number_input(key="adv_timeout_ms").set_value(3500)
+        at.checkbox(key="adv_include_explanation").uncheck()
+        at.checkbox(key="adv_force_schema_refresh").check()
+        at.text_input(key="adv_additional_masked_columns").input("tax_id, postal_code")
+        next(b for b in at.button if b.label == "Run Query").click().run()
+
+        assert not at.exception
+        assert len(fake.query_calls) == 1
+        sent = fake.query_calls[0]
+        assert sent.business_context == "Exclude cancelled orders."
+        assert sent.max_rows == 25
+        assert sent.timeout_ms == 3500
+        assert sent.include_explanation is False
+        assert sent.force_schema_refresh is True
+        assert sent.additional_masked_columns == ("tax_id", "postal_code")
+        assert any("skipped" in i.value.lower() for i in at.info)
+
+    def test_refresh_status_schema_name_input_and_history_reload(self) -> None:
+        ok_resp = _sample_success_response(request_id="req_hist_1")
+        degraded = HealthAPIResponse(
+            status="degraded",
+            database=DatabaseHealthSummary(status="ok", database="querymate_db", error=None),
+            llm=LLMHealthSummary(
+                model="<unset>",
+                api_key_configured=False,
+                timeout_seconds=30.0,
+                max_output_tokens=2048,
+                max_attempts=3,
+                temperature=0.0,
+            ),
+            timestamp=_NOW,
+        )
+        fake = _FakeAPIClient(
+            health=_ok_health(),
+            schemas=[_sample_schema(("customers",)), _sample_schema(("orders",))],
+            queries=[ok_resp],
+        )
+        at = _make_app_test(fake).run()
+        assert fake.health_calls == 1
+
+        # Refresh Status calls get_health() again and updates header state.
+        fake.health_result = degraded
+        at.button(key="refresh_health_btn").click().run()
+        assert fake.health_calls == 2
+        assert any(m.value == "Not Configured" for m in at.metric)
+
+        # Schema name input forwarded when refreshing schema.
+        at.sidebar.text_input(key="schema_name_input").input("analytics").run()
+        at.sidebar.button(key="refresh_schema_btn").click().run()
+        assert fake.schema_calls[-1] == ("analytics", True)
+
+        # Submit one query to populate history, then reload via history_item_0 without re-executing.
+        at.text_area(key=STATE_CURRENT_QUESTION).input("First history question")
+        next(b for b in at.button if b.label == "Run Query").click().run()
+        assert len(fake.query_calls) == 1
+        assert len(at.session_state[STATE_QUERY_HISTORY]) == 1
+
+        at.text_area(key=STATE_CURRENT_QUESTION).input("Different draft").run()
+        at.sidebar.button(key="history_item_0").click().run()
+        assert len(fake.query_calls) == 1  # Must NOT re-execute SQL.
+        assert at.text_area(key=STATE_CURRENT_QUESTION).value == "Show customer totals"
+
+    def test_truncated_results_warning_validation_expander_and_csv_safety(
+        self,
+    ) -> None:
+        from frontend.formatting import export_execution_csv_bytes
+
+        truncated_exec = APIExecutionPayload(
+            status="succeeded",
+            columns=(
+                QueryColumnMetadata(name="email", data_type="varchar"),
+                QueryColumnMetadata(name="note", data_type="text"),
+            ),
+            rows=(("[REDACTED]", "=CMD|' /C calc'!A0"),),
+            metadata=QueryExecutionMetadata(
+                request_id="req_trunc_1",
+                database_name="querymate_db",
+                schema_name="public",
+                row_count=1,
+                truncated=True,
+                max_rows=1,
+                timeout_ms=5000,
+                duration_ms=4.2,
+                executed_at=_NOW,
+                read_only_enforced=True,
+            ),
+            masked_columns=("email",),
+        )
+        truncated_resp = QueryAPIResponse(
+            request_id="req_trunc_1",
+            status="succeeded",
+            question="Show notes",
+            sql="SELECT email, note FROM public.customers",
+            validation=APIValidationSummary(
+                is_valid=True,
+                is_read_only_ast=True,
+                is_schema_validated=True,
+                referenced_tables=("public.customers",),
+            ),
+            execution=truncated_exec,
+            explanation=ResultExplanation(
+                status="explained",
+                request_id="req_trunc_1",
+                summary="One capped row returned.",
+                rows_provided_to_llm=1,
+                was_truncated_for_llm=True,
+                created_at=_NOW,
+            ),
+        )
+        val_err = FrontendAPIError(
+            code="SQL_VALIDATION_FAILED",
+            message="RAW_REJECTED_SQL_DROP_TABLE",
+            status_code=422,
+            request_id="req_val_exp",
+            issues=(
+                APIValidationIssueSummary(
+                    code="UNKNOWN_TABLE",
+                    severity="error",
+                    message="Unknown table referenced.",
+                ),
+            ),
+        )
+        fake = _FakeAPIClient(queries=[truncated_resp, val_err])
+        at = _make_app_test(fake).run()
+
+        at.text_area(key=STATE_CURRENT_QUESTION).input("Show notes")
+        next(b for b in at.button if b.label == "Run Query").click().run()
+
+        assert not at.exception
+        assert any("capped at 1 row(s)" in w.value for w in at.warning)
+        assert any("sample of 1" in w.value for w in at.warning)
+        # Confirm formula-safe CSV export bytes neutralize leading '=' and keep PII masked.
+        csv_bytes = export_execution_csv_bytes(truncated_exec)
+        csv_text = csv_bytes.decode("utf-8")
+        assert "[REDACTED]" in csv_text
+        assert "'=CMD|" in csv_text
+        # Confirm download button is rendered in the DOM tree.
+        dl_buttons = at.get("download_button")
+        assert len(dl_buttons) == 1
+
+        # Trigger SQL validation failure -> Validation details expander renders safe issue only.
+        at.text_area(key=STATE_CURRENT_QUESTION).input("Show secret table")
+        next(b for b in at.button if b.label == "Run Query").click().run()
+        val_expanders = [e for e in at.expander if e.label == "Validation details"]
+        assert len(val_expanders) == 1
+        expander_text = " ".join(t.value for t in val_expanders[0].text)
+        assert "[error] UNKNOWN_TABLE: Unknown table referenced." in expander_text
+        assert "RAW_REJECTED_SQL_DROP_TABLE" not in expander_text
+
 
 def test_app_file_entrypoint_smoke_with_mock_transport() -> None:
     """Verify actual ``frontend/app.py`` script runs cleanly via ``AppTest.from_file``."""

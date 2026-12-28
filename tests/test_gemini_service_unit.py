@@ -436,6 +436,65 @@ def test_sdk_mock_transport_end_to_end_and_bounded_retries(
         service_empty.generate_text("hello")
 
 
+def test_http_400_api_key_invalid_maps_to_auth_error_while_other_400_stays_invalid_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("tenacity.nap.time.sleep", lambda _seconds: None)
+    fake_secret = "AIzaInvalidKeyRegressionTest999"
+
+    calls_api_key_invalid = 0
+
+    def _api_key_invalid_400(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls_api_key_invalid
+        calls_api_key_invalid += 1
+        return httpx2.Response(
+            400,
+            json={
+                "error": {
+                    "code": 400,
+                    "message": "API key not valid. Please pass a valid API key.",
+                    "status": "INVALID_ARGUMENT",
+                    "details": [
+                        {
+                            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                            "reason": "API_KEY_INVALID",
+                            "domain": "googleapis.com",
+                        }
+                    ],
+                }
+            },
+        )
+
+    service_bad_key = GeminiService(
+        settings=_valid_settings(api_key=fake_secret, max_attempts=3),
+        client_args={"transport": httpx2.MockTransport(_api_key_invalid_400)},
+    )
+    with pytest.raises(LLMAuthenticationError) as auth_exc:
+        service_bad_key.generate_text("hello")
+    assert calls_api_key_invalid == 1
+    assert fake_secret not in str(auth_exc.value)
+
+    def _other_400(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            400,
+            json={
+                "error": {
+                    "code": 400,
+                    "message": "Invalid argument: unsupported parameter value.",
+                    "status": "INVALID_ARGUMENT",
+                }
+            },
+        )
+
+    service_bad_req = GeminiService(
+        settings=_valid_settings(api_key=fake_secret, max_attempts=1),
+        client_args={"transport": httpx2.MockTransport(_other_400)},
+    )
+    with pytest.raises(LLMInvalidRequestError) as req_exc:
+        service_bad_req.generate_text("hello")
+    assert fake_secret not in str(req_exc.value)
+
+
 def test_sanitize_llm_error_message_scrubs_all_secret_patterns() -> None:
     raw = RuntimeError(
         "GET https://generativelanguage.googleapis.com/v1beta/models?key=SecretParam123 "

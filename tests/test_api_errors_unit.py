@@ -66,6 +66,12 @@ def _make_ephemeral_test_app() -> FastAPI:
             raise LLMProviderError("Upstream 503 with ?key=supersecret")
         if kind == "input":
             raise NL2SQLInputError("Question cannot be blank.")
+        if kind == "llm_invalid":
+            raise LLMInvalidRequestError(
+                "Gemini request was rejected: 400 INVALID_ARGUMENT "
+                "{'error': {'details': [{'reason': 'BAD_FIELD', 'metadata': {'internal': 'yes'}}]}} "
+                "AIzaSyFakeSecretKey123456"
+            )
         raise RuntimeError(
             "Internal crash postgresql+psycopg://admin:TOPSECRET@db/prod AIzaSyFakeKey99999"
         )
@@ -310,3 +316,49 @@ class TestFastAPIExceptionHandlers:
             "Traceback",
         ):
             assert secret not in text
+
+    def test_llm_invalid_request_returns_generic_message_without_provider_json(
+        self,
+    ) -> None:
+        client = TestClient(_make_ephemeral_test_app(), raise_server_exceptions=False)
+        resp = client.get("/raise/llm_invalid")
+        assert resp.status_code == 400
+        body = resp.json()
+        assert body["error"]["code"] == "INVALID_INPUT"
+        assert body["error"]["message"] == "The AI service rejected the request as invalid."
+        assert "INVALID_ARGUMENT" not in resp.text
+        assert "BAD_FIELD" not in resp.text
+        assert "AIzaSyFakeSecretKey123456" not in resp.text
+
+    def test_unexpected_500_logs_safe_request_correlated_record_once(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        client = TestClient(_make_ephemeral_test_app(), raise_server_exceptions=False)
+        with caplog.at_level(logging.ERROR, logger="querymate.api.errors"):
+            resp = client.get("/raise/unexpected?secret_param=NEVER_LOG_ME")
+
+        assert resp.status_code == 500
+        req_id = resp.headers[DEFAULT_REQUEST_ID_HEADER]
+        error_records = [
+            rec for rec in caplog.records if rec.name == "querymate.api.errors"
+        ]
+        assert len(error_records) == 1
+        rec = error_records[0]
+        assert getattr(rec, "request_id", None) == req_id
+        assert getattr(rec, "error_type", None) == "RuntimeError"
+        assert getattr(rec, "http_method", None) == "GET"
+        assert getattr(rec, "path", None) == "/raise/unexpected"
+        assert getattr(rec, "status_code", None) == 500
+
+        rendered = rec.getMessage()
+        assert req_id in rendered
+        for sensitive in (
+            "TOPSECRET",
+            "AIzaSyFakeKey99999",
+            "postgresql+psycopg://",
+            "NEVER_LOG_ME",
+            "Internal crash",
+        ):
+            assert sensitive not in rendered

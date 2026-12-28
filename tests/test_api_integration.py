@@ -715,3 +715,118 @@ def test_openapi_docs_and_redoc_audit(
     db_password = live_db_settings.get_validated_database_url().password
     if db_password:
         assert db_password not in raw_spec
+
+
+def test_concurrent_requests_enforce_bounded_semaphore_without_leaking_permits(
+    live_db_settings: Settings,
+    db_engine: Engine,
+) -> None:
+    """Deterministic multi-threaded concurrency test using real QueryExecutor semaphore."""
+    import concurrent.futures
+    import threading
+    from sqlalchemy.exc import OperationalError
+
+    concurrency_settings = _make_live_settings(live_db_settings).model_copy(
+        update={"query_max_concurrency": 2}
+    )
+
+    def _handler(_request: httpx2.Request) -> httpx2.Response:
+        return _gemini_json_response(
+            {
+                "status": "generated",
+                "sql": "SELECT order_id FROM orders LIMIT 1",
+                "explanation": "Returns one order ID.",
+                "assumptions": [],
+                "referenced_tables": ["orders"],
+                "clarification_question": None,
+            }
+        )
+
+    app = create_app(settings=concurrency_settings, engine=db_engine)
+    app.dependency_overrides[get_gemini_service] = lambda: _make_mock_gemini(_handler)
+
+    lock = threading.Lock()
+    in_flight = 0
+    both_entered = threading.Event()
+    release_gate = threading.Event()
+    fail_once = {"active": False}
+    real_exec_driver_sql = Connection.exec_driver_sql
+
+    def _controlled_exec_driver_sql(
+        self: Connection, statement: str, *args: object, **kwargs: object
+    ):
+        nonlocal in_flight
+        if "SELECT order_id FROM" in statement:
+            if fail_once["active"]:
+                fail_once["active"] = False
+                raise OperationalError(statement, {}, Exception("simulated db drop"))
+            if not release_gate.is_set():
+                with lock:
+                    in_flight += 1
+                    if in_flight == 2:
+                        both_entered.set()
+                assert release_gate.wait(timeout=5.0), "Release gate timed out"
+        return real_exec_driver_sql(self, statement, *args, **kwargs)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        # Warm schema cache before launching concurrent query threads.
+        assert client.get("/api/v1/schema").status_code == 200
+
+        with patch.object(Connection, "exec_driver_sql", _controlled_exec_driver_sql):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                fut1 = pool.submit(
+                    client.post,
+                    "/api/v1/query",
+                    json={"question": "Show one order", "include_explanation": False},
+                    headers={DEFAULT_REQUEST_ID_HEADER: "req_conc_1"},
+                )
+                fut2 = pool.submit(
+                    client.post,
+                    "/api/v1/query",
+                    json={"question": "Show one order", "include_explanation": False},
+                    headers={DEFAULT_REQUEST_ID_HEADER: "req_conc_2"},
+                )
+                assert both_entered.wait(timeout=5.0), "Two requests did not enter executor"
+
+                # Third request while both semaphore permits are held must return 429 immediately.
+                busy_resp = client.post(
+                    "/api/v1/query",
+                    json={"question": "Show one order", "include_explanation": False},
+                    headers={DEFAULT_REQUEST_ID_HEADER: "req_busy_3"},
+                )
+                assert busy_resp.status_code == 429
+                assert busy_resp.headers[DEFAULT_REQUEST_ID_HEADER] == "req_busy_3"
+                assert busy_resp.json()["error"]["code"] == "EXECUTOR_BUSY"
+
+                release_gate.set()
+                resp1 = fut1.result(timeout=5.0)
+                resp2 = fut2.result(timeout=5.0)
+
+            assert resp1.status_code == 200
+            assert resp2.status_code == 200
+            assert resp1.headers[DEFAULT_REQUEST_ID_HEADER] == "req_conc_1"
+            assert resp2.headers[DEFAULT_REQUEST_ID_HEADER] == "req_conc_2"
+
+            # Verify no semaphore leak after failed execution either.
+            fail_once["active"] = True
+            failed_resp = client.post(
+                "/api/v1/query",
+                json={"question": "Show one order", "include_explanation": False},
+                headers={DEFAULT_REQUEST_ID_HEADER: "req_fail_4"},
+            )
+            assert failed_resp.status_code == 503
+            assert failed_resp.json()["error"]["code"] == "DATABASE_UNAVAILABLE"
+
+        # All 2 permits must still be available after both successes and failure.
+        executor = app.state.services.get_query_executor()
+        assert executor._semaphore.acquire(blocking=False) is True
+        assert executor._semaphore.acquire(blocking=False) is True
+        assert executor._semaphore.acquire(blocking=False) is False
+        executor._semaphore.release()
+        executor._semaphore.release()
+
+        follow_up = client.post(
+            "/api/v1/query",
+            json={"question": "Show one order", "include_explanation": False},
+        )
+        assert follow_up.status_code == 200

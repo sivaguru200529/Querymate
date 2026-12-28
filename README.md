@@ -9,6 +9,40 @@ An AI-powered Natural Language to SQL (NL2SQL) application that enables users to
 - Present validated SQL queries, masked tabular results, and natural-language explanations through an independent FastAPI + Streamlit architecture.
 - Maintain a clean, modular codebase built with a strict milestone-driven workflow.
 
+## Problem Statement
+
+Business and analytics users often need answers from relational databases without writing SQL manually, while sending free-form prompts directly to an LLM and executing raw generated SQL creates severe risks of destructive statements, data leakage, runaway queries, and hallucinated schema references. QueryMate bridges this gap by combining schema-grounded NL-to-SQL generation with deterministic AST validation, read-only PostgreSQL execution, PII masking, and clear natural-language explanations.
+
+## Key Features
+
+- **Automated Schema Introspection:** Discovers PostgreSQL tables, columns, keys, constraints, and relationships dynamically with thread-safe TTL caching.
+- **Grounded NL-to-SQL Generation:** Uses Google Gemini with prompt-injection-resistant prompts separated from untrusted user input and structured JSON response validation.
+- **Deterministic SQL Validation:** Parses candidate queries with SQLGlot (PostgreSQL dialect), enforces a strict read-only AST allowlist/denylist, blocks system catalogs and unsafe functions, and verifies referenced tables and columns against the discovered schema.
+- **Safe Read-Only Execution:** Runs validated SQL inside `SET TRANSACTION READ ONLY` with server-side timeouts, restricted `search_path`, bounded cursor row caps, and app-wide concurrency limiting.
+- **Privacy-Aware Results & Explanations:** Masks `email`, `phone`, and opt-in sensitive columns as `[REDACTED]` in both Gemini explanation inputs and HTTP API rows, with formula-injection-safe CSV export.
+- **Decoupled FastAPI + Streamlit UI:** Exposes typed REST endpoints (`/health/live`, `/health`, `/api/v1/schema`, `POST /api/v1/query`) consumed by an independent Streamlit frontend with zero `backend.*` imports.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["Streamlit Frontend\n(frontend/)"] -->|HTTP JSON| API["FastAPI Backend\n(backend/api/)"]
+    API --> Intro["M3 SchemaIntrospector\n& TTL Cache"]
+    API --> NL2SQL["M5 NL2SQLService\n(M4 GeminiService)"]
+    NL2SQL --> Val["M6 SQLValidator\n(SQLGlot AST + Schema)"]
+    Val --> Exec["M7 QueryExecutor\n(Read-Only PG 17)"]
+    Exec --> Exp["M7 ResultExplainer\n(PII-Masked Gemini)"]
+    Exp --> UI
+```
+
+## Security Features
+
+- **Least-Privilege Database Role:** Connects as `querymate_app` (`NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `SELECT`-only).
+- **Defense-in-Depth SQL Controls:** Single-statement enforcement, comment rejection, strict AST allowlist/denylist, function allowlist, complexity limits, and schema-aware resolution before any DB call.
+- **Transaction & Resource Safeguards:** `SET TRANSACTION READ ONLY`, `SET LOCAL` statement/lock/idle-tx timeouts, restricted `search_path`, `max_rows` cursor caps, and bounded concurrency semaphore.
+- **PII Masking & Safe Exports:** Case-insensitive `[REDACTED]` masking of `email`, `phone`, and caller-specified columns, plus spreadsheet formula-injection neutralization in CSV downloads.
+- **Secret Hygiene & Sanitized Errors:** `.env` excluded from Git and Docker images, non-root containers with `no-new-privileges:true` and loopback port bindings, `X-Request-ID` correlation, redacted error responses (never echoing rejected SQL or credentials), and secret-free `500` error logging.
+
 ## Technology Stack
 
 - **Language:** Python 3.13 (verified with 3.13.5)
@@ -253,10 +287,19 @@ streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
 
 ### 10. Running tests
 
-Run the test suite (live PostgreSQL integration tests require your local PostgreSQL instance and `.env`):
+Run the complete test suite (live PostgreSQL integration and E2E tests require your local PostgreSQL 17 instance and `.env`, while Gemini remains mocked):
 
 ```powershell
 .\venv\Scripts\python.exe -m pytest -q
+```
+
+Run individual test categories using the markers configured in `pytest.ini`:
+
+```powershell
+.\venv\Scripts\python.exe -m pytest -m unit -q
+.\venv\Scripts\python.exe -m pytest -m "not integration and not e2e" -q
+.\venv\Scripts\python.exe -m pytest -m integration -q
+.\venv\Scripts\python.exe -m pytest -m e2e -q
 ```
 
 Verify dependency integrity and bytecode compilation:
@@ -277,6 +320,10 @@ Verify dependency integrity and bytecode compilation:
 - **Missing Python dependencies:** Confirm your virtual environment is activated and re-run `pip install -r requirements.txt` followed by `python -m pip check`.
 - **Port 8000 or 8501 already in use:** Stop the existing process occupying the port, or launch with an alternate port (`--port 8001` for Uvicorn + set `QUERYMATE_API_BASE_URL=http://127.0.0.1:8001` for Streamlit, or `--server.port 8502` for Streamlit).
 - **Database schema not found / empty schema:** Verify `database/init.sql` was executed inside `querymate_db`, confirm `DB_SCHEMA` matches your target schema (default `public`), and click **Refresh Schema** in the Streamlit sidebar.
+
+### Containerized Deployment & CI
+
+For Docker Compose deployment (`Dockerfile.backend`, `Dockerfile.frontend`, `compose.yaml`), external PostgreSQL connectivity, GitHub Actions CI, and security notes, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Database Architecture & Sample Schema
 
@@ -393,16 +440,37 @@ QueryMate/
 │   └── init.sql
 │
 ├── tests/
+│   ├── conftest.py
+│   ├── test_e2e_http.py
 │   └── ... (unit, integration, and Streamlit AppTest suites)
 │
 ├── docs/
+│   ├── DEPLOYMENT.md
 │   └── MILESTONE_TRACKER.md
 │
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+│
+├── .dockerignore
 ├── .env.example
 ├── .gitignore
+├── compose.yaml
+├── Dockerfile.backend
+├── Dockerfile.frontend
+├── pytest.ini
 ├── requirements.txt
+├── requirements-frontend.txt
 └── README.md
 ```
+
+## Limitations
+
+- **Not hardened for unrestricted public internet exposure:** QueryMate does not currently include end-user authentication or per-IP rate limiting on `POST /api/v1/query`. Run it locally or behind an authenticating reverse proxy / API gateway with HTTPS and rate limiting (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
+- **CI execution scope:** `.github/workflows/ci.yml` runs offline checks and unit tests only and has been validated locally; remote GitHub Actions execution is verified only after pushing to GitHub.
+- **Browser & live LLM coverage:** Automated frontend tests use headless Streamlit `AppTest` (not a full browser DOM/JS runner), and automated backend/E2E tests mock Gemini HTTP responses to avoid unapproved API charges.
+- **Schema scope:** M3 introspects PostgreSQL base tables in one target schema at a time (views are excluded).
+- **No cloud deployment:** Docker Compose artifacts are verified locally for demo use; no cloud infrastructure has been provisioned.
 
 ## Development Milestone Overview
 

@@ -6,6 +6,7 @@ and never echo raw rejected or unvalidated SQL back to callers.
 """
 
 from collections.abc import Sequence
+import logging
 import uuid
 
 from fastapi import FastAPI, Request
@@ -46,6 +47,8 @@ from backend.services.query_executor import QueryExecutionInputError
 from backend.services.result_explainer import ResultExplanationInputError
 from backend.services.sql_validator import SQLValidationError
 
+logger = logging.getLogger("querymate.api.errors")
+
 DEFAULT_REQUEST_ID_HEADER = "X-Request-ID"
 _MAX_REQUEST_ID_LENGTH = 128
 _MAX_ERROR_MESSAGE_LENGTH = 500
@@ -54,6 +57,7 @@ _MAX_VALIDATION_ISSUES = 20
 _GENERIC_INTERNAL_ERROR = "An unexpected internal server error occurred."
 _GENERIC_DB_UNAVAILABLE = "Database service is currently unavailable."
 _GENERIC_LLM_UNAVAILABLE = "LLM service is currently unavailable."
+_GENERIC_LLM_INVALID_REQUEST = "The AI service rejected the request as invalid."
 _GENERIC_LLM_RATE_LIMITED = "LLM rate limit exceeded. Please retry shortly."
 _GENERIC_LLM_TIMEOUT = "LLM request timed out. Please try again."
 _GENERIC_LLM_UPSTREAM_ERROR = (
@@ -235,6 +239,8 @@ def build_execution_error_response(
 
 def resolve_exception_mapping(exc: Exception) -> tuple[int, APIErrorCode, str]:
     """Map known QueryMate exceptions to ``(http_status, error_code, safe_message)``."""
+    if isinstance(exc, LLMInvalidRequestError):
+        return (400, APIErrorCode.INVALID_INPUT, _GENERIC_LLM_INVALID_REQUEST)
     if isinstance(
         exc,
         (
@@ -242,7 +248,6 @@ def resolve_exception_mapping(exc: Exception) -> tuple[int, APIErrorCode, str]:
             SQLValidationError,
             QueryExecutionInputError,
             ResultExplanationInputError,
-            LLMInvalidRequestError,
         ),
     ):
         return (
@@ -335,6 +340,23 @@ def register_exception_handlers(app: FastAPI) -> None:
     ) -> JSONResponse:
         request_id = resolve_request_id(request)
         status_code, error_code, safe_message = resolve_exception_mapping(exc)
+        # Log safe structured context only (never raw exception text, secrets,
+        # query strings, SQL, or stack frames that may contain sensitive locals).
+        logger.error(
+            "Unhandled internal server error (request_id=%s, error_type=%s, method=%s, path=%s, status=%s)",
+            request_id,
+            type(exc).__name__,
+            request.method,
+            request.url.path,
+            status_code,
+            extra={
+                "request_id": request_id,
+                "error_type": type(exc).__name__,
+                "http_method": request.method,
+                "path": request.url.path,
+                "status_code": status_code,
+            },
+        )
         return build_error_response(
             status_code,
             error_code,

@@ -1,0 +1,6 @@
+# Minimal pinned frontend runtime dependencies (exact versions matching requirements.txt).
+# Keeps Dockerfile.frontend lightweight without pulling backend LLM/DB packages.
+httpx==0.29.0
+pandas==3.1.2
+pydantic==2.14.4
+streamlit==1.68.0

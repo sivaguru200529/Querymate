@@ -1,0 +1,79 @@
+# Local/demo Docker Compose stack for QueryMate (backend + frontend).
+# Connects to an existing PostgreSQL 17 instance supplied at runtime via DATABASE_URL
+# (see docs/DEPLOYMENT.md for host.docker.internal and least-privilege role setup).
+# Never commit .env or hardcode credentials in this file.
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: querymate-backend:local
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - path: .env
+        required: true
+    environment:
+      # Override host-side DB settings explicitly if needed at runtime.
+      DB_SCHEMA: ${DB_SCHEMA:-public}
+      SCHEMA_CACHE_TTL_SECONDS: ${SCHEMA_CACHE_TTL_SECONDS:-300}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3); sys.exit(0 if r.status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - querymate_net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    image: querymate-frontend:local
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      QUERYMATE_API_BASE_URL: http://backend:8000
+      QUERYMATE_API_HEALTH_TIMEOUT_SECONDS: ${QUERYMATE_API_HEALTH_TIMEOUT_SECONDS:-5.0}
+      QUERYMATE_API_SCHEMA_TIMEOUT_SECONDS: ${QUERYMATE_API_SCHEMA_TIMEOUT_SECONDS:-15.0}
+      QUERYMATE_API_QUERY_TIMEOUT_SECONDS: ${QUERYMATE_API_QUERY_TIMEOUT_SECONDS:-90.0}
+      QUERYMATE_HISTORY_MAX_ITEMS: ${QUERYMATE_HISTORY_MAX_ITEMS:-20}
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8501:8501"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3); sys.exit(0 if r.status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - querymate_net
+
+networks:
+  querymate_net:
+    driver: bridge

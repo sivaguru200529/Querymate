@@ -157,6 +157,30 @@ def _extract_finish_reason(response: Any) -> str | None:
     return str(reason) if isinstance(reason, str) and reason.strip() else None
 
 
+def _is_invalid_api_key_error(exc: Exception) -> bool:
+    """Return True only when Google reports an invalid API key via HTTP 400."""
+    details_obj = getattr(exc, "details", None)
+    if isinstance(details_obj, Mapping):
+        error_obj = details_obj.get("error")
+        if isinstance(error_obj, Mapping):
+            raw_details = error_obj.get("details")
+            if isinstance(raw_details, Sequence) and not isinstance(
+                raw_details, (str, bytes)
+            ):
+                for item in raw_details:
+                    if (
+                        isinstance(item, Mapping)
+                        and item.get("reason") == "API_KEY_INVALID"
+                    ):
+                        return True
+            err_msg = error_obj.get("message")
+            if isinstance(err_msg, str) and "api key not valid" in err_msg.lower():
+                return True
+
+    text = str(exc).lower()
+    return "api_key_invalid" in text or "api key not valid" in text
+
+
 def _map_llm_exception(
     exc: Exception,
     *,
@@ -194,6 +218,12 @@ def _map_llm_exception(
             "Verify GEMINI_MODEL in your local .env file."
         )
 
+    if isinstance(exc, GoogleInvalidRequestError) and _is_invalid_api_key_error(exc):
+        return LLMAuthenticationError(
+            "Gemini API authentication or permission check failed. "
+            "Verify GOOGLE_API_KEY in your local .env file."
+        )
+
     if isinstance(exc, (GoogleContextOverflowError, GoogleInvalidRequestError)):
         sanitized = sanitize_llm_error_message(exc, secret_values)
         return LLMInvalidRequestError(f"Gemini request was rejected: {sanitized}")
@@ -204,6 +234,11 @@ def _map_llm_exception(
     if isinstance(exc, ClientError):
         code = getattr(exc, "code", None)
         if code in (401, 403):
+            return LLMAuthenticationError(
+                "Gemini API authentication or permission check failed. "
+                "Verify GOOGLE_API_KEY in your local .env file."
+            )
+        if code == 400 and _is_invalid_api_key_error(exc):
             return LLMAuthenticationError(
                 "Gemini API authentication or permission check failed. "
                 "Verify GOOGLE_API_KEY in your local .env file."
