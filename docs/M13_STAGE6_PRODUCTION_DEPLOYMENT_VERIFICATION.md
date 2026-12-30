@@ -7,7 +7,83 @@
 
 ---
 
-## Latest Re-Verification Update (`2026-12-28T10:14:38Z`)
+## Final Closure Record (`2026-12-30`) — **`COMPLETED`**
+
+M13 (FastAPI Backend Deployment on Render) is marked **`COMPLETED`** based on combined live HTTPS probes, independent database identity evidence, local automated validation, and project-owner confirmations recorded below. Historical pre-`DATABASE_URL`-update results are preserved separately in the sections that follow.
+
+### Final Post-`DATABASE_URL`-Update Verification Summary
+
+| Check | Status | Attribution / Evidence |
+|---|---|---|
+| Render `GET /health/live` | **PASS** | Live probe (`2026-12-30`): HTTP `200` (`328.2 ms`, `{"status":"ok"}`, `m13-postdeploy-live`) |
+| Render `GET /health` (PostgreSQL health) | **PASS** | Live probe (`2026-12-30T06:06:30.755788Z`): HTTP `200`, `database.status="ok"`, `database="postgres"`, `llm.api_key_configured=true`, `gemini-3.5-flash-lite` |
+| Render `GET /api/v1/schema` (unauthenticated) | **PASS** | Live probe (`2026-12-30`): HTTP `401 UNAUTHORIZED` (`WWW-Authenticate: Bearer`, `m13-postdeploy-noauth`) |
+| Production database identity | **PASS** | User-reported Supabase `pg_stat_activity`: `usename = querymate_app`, `datname = postgres`, `state = idle`, `backend_start = 2026-12-30 06:06:28 UTC` (matches Render `/health` `200` timestamp within `2 s`) |
+| Local DB identity diagnostic (`scripts/check_db_identity.py`) | **PASS** | Local `.env.supabase.app` check: `{"database_user": "querymate_app", "database_name": "postgres", "ssl_in_use": true}` (exit `0`; verifies dedicated role locally, separate from Render) |
+| Authenticated production smoke test (post-`DATABASE_URL` update) | **PASS** | User-confirmed (`2026-12-30`): `10/10` passed after `DATABASE_URL` update *(not re-executed by the assistant session because `API_ACCESS_TOKEN` is absent locally)* |
+| Render Native Python runtime | **PASS** | User-confirmed (`2026-12-30`, Render Dashboard `prj-dcp2n8t9fdbs73agjpkg`; *not directly inspected via browser automation*) |
+| Render instance count = `1` | **PASS** | User-confirmed (`2026-12-30`, Render Dashboard) |
+| `API_TRUST_PROXY_HEADERS` unset or `false` | **PASS** | User-confirmed (`2026-12-30`, Render Dashboard) |
+| Render peak memory below `512 MB` | **PASS** | User-confirmed (`2026-12-30`, Render Dashboard) |
+| Deployed commit starts with `23a423d` | **PASS** | User-confirmed (`2026-12-30`, Render Dashboard) |
+| Runtime logs contain no exposed secrets | **PASS** | User-confirmed (`2026-12-30`, Render Dashboard) |
+| Local test suite (`pytest -q`) | **PASS** | Local run (`2026-12-30`): `553 passed, 23 warnings` (pre-existing benign `temperature` warnings for `gemini-3.5-flash-lite`) |
+| `pip check` | **PASS** | Local run (`2026-12-30`): `No broken requirements found.` (exit `0`) |
+| `compileall` | **PASS** | Local run (`2026-12-30`): `compileall -q backend frontend tests scripts` (exit `0`) |
+| `git diff --check` | **PASS** | Local run (`2026-12-30`): clean (exit `0`, LF→CRLF notices only) |
+
+---
+
+## Historical Pre-`DATABASE_URL`-Update Verification Snapshots
+
+### Prior Live Authenticated Smoke-Test Results (`2026-12-30`, Pre-`DATABASE_URL` Update)
+
+Executed locally by the project owner via `scripts/m13_authenticated_smoke_test.py` (hidden-prompt `API_ACCESS_TOKEN`, zero token/PII exposure) against `https://querymate-ta1h.onrender.com`:
+
+- **Source / Attribution:** User-reported output from standalone `scripts/m13_authenticated_smoke_test.py` run on `2026-12-30` (exact raw terminal lines, generated SQL text, row values, latencies, and `Retry-After` seconds were not transcribed into this repository).
+- **Overall Result:** **`SUMMARY: passed=10 failed=0`**
+
+| # | Check | Status | Recorded Production Evidence |
+|---|---|---|---|
+| 1 | `HEALTH_LIVE` | **PASS** | HTTP `200` on `GET /health/live` |
+| 2 | `SCHEMA` | **PASS** | HTTP `200` on authenticated `GET /api/v1/schema`, `4` tables retrieved |
+| 3 | `QUERY` | **PASS** | HTTP `200` on authenticated `POST /api/v1/query`, successful revenue query execution |
+| 4 | `SQL_VALIDATION` | **PASS** | `is_valid=True`, `is_read_only_ast=True`, `is_schema_validated=True` |
+| 5 | `READ_ONLY` | **PASS** | `read_only_enforced=True` |
+| 6 | `EXPLANATION` | **PASS** | Gemini result explanation generated successfully |
+| 7 | `PII_REDACTION` | **PASS** | `email` and `phone` cells redacted (zero raw PII exposed) |
+| 8 | `UNSAFE_REJECTION` | **PASS** | Unsupported unsafe query rejected; no SQL generated and no execution performed |
+| 9 | `QUERY_RATE_LIMIT` | **PASS** | HTTP `429` returned with `Retry-After` header |
+| 10 | `SCHEMA_RATE_LIMIT` | **PASS** | HTTP `429` returned with `Retry-After` header |
+
+#### Historical Snapshot Status: **`PARTIALLY COMPLETED`** *(superseded by Final Closure Record above)*
+
+- **Resolved blocker:** Live authenticated API verification (`SCHEMA`, real Gemini `QUERY`, `SQL_VALIDATION`, `READ_ONLY`, `EXPLANATION`, `PII_REDACTION`, `UNSAFE_REJECTION`, `QUERY_RATE_LIMIT`, and `SCHEMA_RATE_LIMIT`).
+- **Remaining mandatory blocker before marking M13 `COMPLETED`:** Complete the 10-item Render Dashboard audit (`prj-dcp2n8t9fdbs73agjpkg`): deployed commit SHA (`23a423d...`), Python `3.13.5`, Native Python runtime, build command (`pip install -r requirements-backend.txt`), start command (`python -m uvicorn backend.main:app --host 0.0.0.0 --port $PORT`), instance count (`1`), `DATABASE_URL` role (`querymate_app`), `API_TRUST_PROXY_HEADERS=false`, memory usage (`<512 MB`), and secret-free runtime logs.
+
+---
+
+## Prior Unauthenticated Re-Verification Update (`2026-12-30T05:04:03Z`)
+
+A follow-up read-only verification on `2026-12-30` confirmed Render remains healthy and enforces all unauthenticated security gates (note the observed **`41.8 s` cold-start wake-up** on `/health/live`, relevant for future M14–M15 BFF timeouts/UX):
+
+| Check | Result |
+|---|---|
+| `GET /health/live` (live Render) | **`200`** (`41841.8 ms` cold start, `{"status":"ok"}`, `req_id='m13-final-live'`, `server='cloudflare'`) |
+| `GET /health` (live Render) | **`200`** (`3824.9 ms`, `database.status="ok"`, `database="postgres"`, `gemini-3.5-flash-lite`, `api_key_configured=true`) |
+| `GET /api/v1/schema` (missing & dummy Bearer) | **`401 UNAUTHORIZED`** (`246.9 ms` / `226.9 ms`, `WWW-Authenticate: Bearer`, dummy token not echoed) |
+| `POST /api/v1/query` (`65,537` bytes) | **`413 PAYLOAD_TOO_LARGE`** (`335.6 ms`, `req_id='m13-final-413'`) |
+| Local `pytest -q` (local PG 17, mocked Gemini) | **`546 passed, 23 warnings in 75.29s`** (exit `0`) |
+| Local `pip check` / `compileall` | Clean (both exit `0`) |
+| `pillow` PyPI check (`CVE-2026-137940`) | `INSTALLED: 13.0.0`, **`LATEST: 13.0.0`** (no `13.1.0` published yet); **excluded** from `requirements-backend.txt` (`0` backend CVEs) |
+| Local token / Chrome DevTools flags | `TOKEN_PROC=False`, `TOKEN_DOTENV=False`, `USER_ENV=False`, `MACHINE_ENV=False`, `DevToolsActivePort=False` |
+| Git state | `main`, commit `b375499` (`## main...origin/main [ahead 1]`, not pushed) |
+
+*Remaining blockers to mark M13 `COMPLETED` are unchanged (no PowerShell authenticated smoke-test output or Render Dashboard evidence received yet).*
+
+---
+
+## Prior Re-Verification Update (`2026-12-28T10:14:38Z`)
 
 After `DATABASE_URL`, `API_ACCESS_TOKEN`, and rate-limiting settings were updated on Render, a fresh read-only probe of `https://querymate-ta1h.onrender.com` confirmed **all unauthenticated live security and readiness checks now PASS**:
 
