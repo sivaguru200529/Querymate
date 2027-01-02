@@ -21,6 +21,10 @@ class DatabaseConfigError(ValueError):
     """Raised when database configuration is missing or invalid."""
 
 
+class MetadataDatabaseConfigError(DatabaseConfigError):
+    """Raised when metadata persistence database configuration is missing or invalid."""
+
+
 class LLMConfigError(ValueError):
     """Raised when Gemini LLM configuration is missing or invalid."""
 
@@ -39,6 +43,9 @@ class Settings(BaseSettings):
     )
 
     database_url: SecretStr | None = Field(default=None, alias="DATABASE_URL")
+    metadata_database_url: SecretStr | None = Field(
+        default=None, alias="METADATA_DATABASE_URL"
+    )
     google_api_key: SecretStr | None = Field(default=None, alias="GOOGLE_API_KEY")
     gemini_model: str | None = Field(default=None, alias="GEMINI_MODEL")
 
@@ -50,6 +57,13 @@ class Settings(BaseSettings):
     db_echo: bool = False
     db_schema: str = Field(default="public", min_length=1)
     schema_cache_ttl_seconds: int = Field(default=300, ge=0)
+
+    metadata_db_pool_size: int = Field(default=3, ge=1, le=20)
+    metadata_db_max_overflow: int = Field(default=2, ge=0, le=20)
+    metadata_db_pool_timeout: int = Field(default=10, ge=1, le=120)
+    metadata_db_pool_recycle: int = Field(default=1800, ge=60)
+    metadata_db_connect_timeout: int = Field(default=5, ge=1, le=60)
+    metadata_schema: str = Field(default="querymate_meta", min_length=1)
 
     llm_timeout_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
     llm_max_output_tokens: int = Field(default=2048, ge=1, le=65536)
@@ -82,6 +96,19 @@ class Settings(BaseSettings):
         cleaned = value.strip()
         if not cleaned:
             raise ValueError("db_schema must be a non-empty schema name.")
+        return cleaned
+
+    @field_validator("metadata_schema")
+    @classmethod
+    def _validate_metadata_schema(cls, value: str) -> str:
+        """Ensure metadata schema is non-empty and isolated from public business schema."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("metadata_schema must be a non-empty schema name.")
+        if cleaned.lower() == "public":
+            raise ValueError(
+                "metadata_schema must not be 'public'; keep persistence tables isolated."
+            )
         return cleaned
 
     @field_validator("api_cors_origins", mode="before")
@@ -189,6 +216,64 @@ class Settings(BaseSettings):
     def get_safe_database_target(self) -> str:
         """Return a redacted connection summary safe for logs and diagnostics."""
         url = self.get_validated_database_url()
+        username = url.username or "<unset>"
+        port = url.port or 5432
+        return f"{url.drivername}://{username}@{url.host}:{port}/{url.database}"
+
+    def is_metadata_database_configured(self) -> bool:
+        """Return True when METADATA_DATABASE_URL is set to a non-empty value."""
+        return bool(
+            self.metadata_database_url is not None
+            and self.metadata_database_url.get_secret_value().strip()
+        )
+
+    def get_validated_metadata_database_url(self) -> URL:
+        """Validate and return METADATA_DATABASE_URL without falling back to DATABASE_URL.
+
+        Rejects the read-only business role (``querymate_app``) and never includes
+        credentials in raised error messages.
+        """
+        raw_value = (
+            self.metadata_database_url.get_secret_value().strip()
+            if self.metadata_database_url is not None
+            else ""
+        )
+        if not raw_value:
+            raise MetadataDatabaseConfigError(
+                "METADATA_DATABASE_URL is not configured. Query history and saved "
+                "queries persistence is unavailable."
+            )
+
+        try:
+            parsed_url = make_url(raw_value)
+        except ArgumentError:
+            raise MetadataDatabaseConfigError(
+                "METADATA_DATABASE_URL has an invalid format. Expected: "
+                "postgresql+psycopg://<user>:<password>@<host>:<port>/<database>."
+            ) from None
+
+        if parsed_url.drivername != "postgresql+psycopg":
+            raise MetadataDatabaseConfigError(
+                "METADATA_DATABASE_URL must use the 'postgresql+psycopg' dialect/driver."
+            )
+
+        if not parsed_url.host or not parsed_url.database:
+            raise MetadataDatabaseConfigError(
+                "METADATA_DATABASE_URL must specify both a host and a database name."
+            )
+
+        username = (parsed_url.username or "").strip()
+        base_username = username.split(".", 1)[0].lower()
+        if base_username == "querymate_app":
+            raise MetadataDatabaseConfigError(
+                "METADATA_DATABASE_URL must not use the read-only business role 'querymate_app'."
+            )
+
+        return parsed_url
+
+    def get_safe_metadata_database_target(self) -> str:
+        """Return a redacted metadata database connection summary safe for logs."""
+        url = self.get_validated_metadata_database_url()
         username = url.username or "<unset>"
         port = url.port or 5432
         return f"{url.drivername}://{username}@{url.host}:{port}/{url.database}"

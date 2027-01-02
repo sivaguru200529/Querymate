@@ -18,7 +18,9 @@ from sqlalchemy.engine import Engine
 
 from backend.config import Settings, get_settings
 from backend.database import check_database_connection, dispose_engine, get_engine
+from backend.metadata_database import dispose_metadata_engine
 from backend.services.gemini_service import GeminiService
+from backend.services.metadata_persistence import MetadataPersistenceService
 from backend.services.nl2sql_service import NL2SQLService
 from backend.services.query_executor import QueryExecutor
 from backend.services.result_explainer import ResultExplainer
@@ -47,6 +49,7 @@ class AppServices:
         self._sql_validator: SQLValidator | None = None
         self._query_executor: QueryExecutor | None = None
         self._result_explainer: ResultExplainer | None = None
+        self._metadata_persistence_service: MetadataPersistenceService | None = None
 
     @property
     def settings(self) -> Settings:
@@ -160,8 +163,17 @@ class AppServices:
                 settings=self._settings,
             )
 
+    def get_metadata_persistence_service(self) -> MetadataPersistenceService:
+        """Return the shared ``MetadataPersistenceService`` (lazy metadata engine)."""
+        with self._lock:
+            if self._metadata_persistence_service is None:
+                self._metadata_persistence_service = MetadataPersistenceService(
+                    settings=self._settings
+                )
+            return self._metadata_persistence_service
+
     def shutdown(self) -> None:
-        """Clear cached references and dispose the shared engine if acquired."""
+        """Clear cached references and dispose shared engines if acquired."""
         with self._lock:
             if self._schema_introspector is not None:
                 self._schema_introspector.clear_cache()
@@ -169,6 +181,8 @@ class AppServices:
                 dispose_engine()
                 self._owns_shared_engine = False
                 self._acquired_engine = None
+            if self._metadata_persistence_service is not None:
+                dispose_metadata_engine()
 
             self._schema_introspector = None
             self._gemini_service = None
@@ -176,6 +190,7 @@ class AppServices:
             self._sql_validator = None
             self._query_executor = None
             self._result_explainer = None
+            self._metadata_persistence_service = None
 
 
 def _get_or_init_services(request: Request) -> AppServices:
@@ -254,6 +269,13 @@ def get_result_explainer(
 ) -> ResultExplainer:
     """FastAPI dependency returning the shared ``ResultExplainer``."""
     return services.get_result_explainer(gemini_service=gemini_service)
+
+
+def get_metadata_persistence_service(
+    services: AppServices = Depends(get_app_services),
+) -> MetadataPersistenceService:
+    """FastAPI dependency returning the shared ``MetadataPersistenceService``."""
+    return services.get_metadata_persistence_service()
 
 
 def get_db_health_checker(

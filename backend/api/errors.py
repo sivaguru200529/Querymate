@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.database import DatabaseConnectionError, extract_secret_values
+from backend.metadata_database import MetadataDatabaseUnavailableError
 from backend.models.api import (
     APIErrorCode,
     APIErrorDetail,
@@ -27,6 +28,13 @@ from backend.models.query_execution import (
     QueryExecutionStatus,
 )
 from backend.models.sql_validation import SQLValidationResult
+from backend.repositories.metadata_repository import (
+    DuplicateHistoryRequestError,
+    DuplicateSavedQueryNameError,
+    MetadataRecordNotFoundError,
+    MetadataRepositoryError,
+    SavedQueryVersionConflictError,
+)
 from backend.services.gemini_service import (
     LLMAuthenticationError,
     LLMConfigurationError,
@@ -56,6 +64,19 @@ _MAX_VALIDATION_ISSUES = 20
 
 _GENERIC_INTERNAL_ERROR = "An unexpected internal server error occurred."
 _GENERIC_DB_UNAVAILABLE = "Database service is currently unavailable."
+_GENERIC_METADATA_DB_UNAVAILABLE = (
+    "Query history and saved queries persistence is currently unavailable."
+)
+_GENERIC_NOT_FOUND = "The requested record was not found."
+_GENERIC_DUPLICATE_NAME = (
+    "A saved query with this name already exists in this workspace."
+)
+_GENERIC_VERSION_CONFLICT = (
+    "Saved query was modified by another request. Refresh and retry."
+)
+_GENERIC_DUPLICATE_HISTORY = (
+    "A query history record with this request ID already exists."
+)
 _GENERIC_LLM_UNAVAILABLE = "LLM service is currently unavailable."
 _GENERIC_LLM_INVALID_REQUEST = "The AI service rejected the request as invalid."
 _GENERIC_LLM_RATE_LIMITED = "LLM rate limit exceeded. Please retry shortly."
@@ -265,6 +286,22 @@ def resolve_exception_mapping(exc: Exception) -> tuple[int, APIErrorCode, str]:
         return (502, APIErrorCode.LLM_UPSTREAM_ERROR, _GENERIC_LLM_UPSTREAM_ERROR)
     if isinstance(exc, DatabaseConnectionError):
         return (503, APIErrorCode.DATABASE_UNAVAILABLE, _GENERIC_DB_UNAVAILABLE)
+    if isinstance(exc, MetadataDatabaseUnavailableError):
+        return (
+            503,
+            APIErrorCode.METADATA_DB_UNAVAILABLE,
+            _GENERIC_METADATA_DB_UNAVAILABLE,
+        )
+    if isinstance(exc, MetadataRecordNotFoundError):
+        return (404, APIErrorCode.NOT_FOUND, _GENERIC_NOT_FOUND)
+    if isinstance(exc, DuplicateSavedQueryNameError):
+        return (409, APIErrorCode.CONFLICT, _GENERIC_DUPLICATE_NAME)
+    if isinstance(exc, SavedQueryVersionConflictError):
+        return (409, APIErrorCode.CONFLICT, _GENERIC_VERSION_CONFLICT)
+    if isinstance(exc, DuplicateHistoryRequestError):
+        return (409, APIErrorCode.CONFLICT, _GENERIC_DUPLICATE_HISTORY)
+    if isinstance(exc, MetadataRepositoryError):
+        return (500, APIErrorCode.INTERNAL_SERVER_ERROR, _GENERIC_INTERNAL_ERROR)
     return (500, APIErrorCode.INTERNAL_SERVER_ERROR, _GENERIC_INTERNAL_ERROR)
 
 
@@ -317,6 +354,8 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(DatabaseConnectionError)
+    @app.exception_handler(MetadataDatabaseUnavailableError)
+    @app.exception_handler(MetadataRepositoryError)
     @app.exception_handler(LLMServiceError)
     @app.exception_handler(NL2SQLError)
     @app.exception_handler(SQLValidationError)

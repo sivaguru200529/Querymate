@@ -13,7 +13,13 @@ from starlette.responses import Response
 
 from backend.api.dependencies import AppServices
 from backend.api.errors import DEFAULT_REQUEST_ID_HEADER, register_exception_handlers
-from backend.api.routes import health_router, query_router, schema_router
+from backend.api.routes import (
+    health_router,
+    history_router,
+    query_router,
+    saved_queries_router,
+    schema_router,
+)
 from backend.api.security import (
     AccessGateAndRateLimitMiddleware,
     RequestBodySizeLimitMiddleware,
@@ -105,7 +111,7 @@ def create_app(
             CORSMiddleware,
             allow_origins=origins,
             allow_credentials=True,
-            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type", DEFAULT_REQUEST_ID_HEADER],
             expose_headers=[DEFAULT_REQUEST_ID_HEADER],
         )
@@ -115,6 +121,8 @@ def create_app(
     fastapi_app.include_router(health_router)
     fastapi_app.include_router(schema_router)
     fastapi_app.include_router(query_router)
+    fastapi_app.include_router(history_router)
+    fastapi_app.include_router(saved_queries_router)
 
     return fastapi_app
 
