@@ -697,6 +697,10 @@ def test_openapi_docs_and_redoc_audit(
         "/health",
         "/api/v1/schema",
         "/api/v1/query",
+        "/api/v1/query-history",
+        "/api/v1/query-history/{history_id}",
+        "/api/v1/saved-queries",
+        "/api/v1/saved-queries/{saved_query_id}",
     }
     schemas = spec["components"]["schemas"]
     for required_model in (

@@ -1,0 +1,187 @@
+@import "tailwindcss";
+
+:root,
+:root[data-theme="dark"] {
+  /* Core dark-first developer workspace palette */
+  --qm-background: #09090b;
+  --qm-sidebar: #101014;
+  --qm-surface: #15151b;
+  --qm-elevated: #1b1b23;
+  --qm-surface-muted: #1f1f29;
+  --qm-border: #27272f;
+  --qm-border-strong: #363642;
+
+  /* Typography colors */
+  --qm-foreground: #f4f4f5;
+  --qm-secondary: #a1a1aa;
+  --qm-muted: #8b8b96;
+
+  /* Brand & semantic accents */
+  --qm-accent: #8b5cf6;
+  --qm-accent-solid: #7c3aed;
+  --qm-accent-hover: #6d28d9;
+  --qm-accent-foreground: #ffffff;
+  --qm-accent-soft: rgba(139, 92, 246, 0.14);
+  --qm-accent-border: rgba(139, 92, 246, 0.35);
+
+  --qm-success: #22c55e;
+  --qm-success-soft: rgba(34, 197, 94, 0.12);
+  --qm-success-border: rgba(34, 197, 94, 0.3);
+
+  --qm-warning: #f59e0b;
+  --qm-warning-soft: rgba(245, 158, 11, 0.12);
+  --qm-warning-border: rgba(245, 158, 11, 0.3);
+
+  --qm-error: #ef4444;
+  --qm-error-soft: rgba(239, 68, 68, 0.12);
+  --qm-error-border: rgba(239, 68, 68, 0.3);
+
+  /* Radii, shadows & motion */
+  --qm-radius-sm: 0.375rem;
+  --qm-radius-md: 0.5rem;
+  --qm-radius-lg: 0.75rem;
+  --qm-radius-xl: 1rem;
+
+  --qm-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --qm-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --qm-shadow-glow: 0 0 0 1px rgba(139, 92, 246, 0.2), 0 8px 30px rgba(139, 92, 246, 0.12);
+
+  --qm-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --qm-duration-fast: 150ms;
+  --qm-duration-base: 220ms;
+
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --qm-background: #fafafa;
+  --qm-sidebar: #f4f4f6;
+  --qm-surface: #ffffff;
+  --qm-elevated: #f4f4f5;
+  --qm-surface-muted: #ededf0;
+  --qm-border: #e4e4e7;
+  --qm-border-strong: #d4d4d8;
+
+  --qm-foreground: #09090b;
+  --qm-secondary: #52525b;
+  --qm-muted: #71717a;
+
+  --qm-accent: #7c3aed;
+  --qm-accent-solid: #6d28d9;
+  --qm-accent-hover: #5b21b6;
+  --qm-accent-foreground: #ffffff;
+  --qm-accent-soft: rgba(124, 58, 237, 0.08);
+  --qm-accent-border: rgba(124, 58, 237, 0.28);
+
+  --qm-success: #15803d;
+  --qm-success-soft: rgba(34, 197, 94, 0.1);
+  --qm-success-border: rgba(21, 128, 61, 0.25);
+
+  --qm-warning: #b45309;
+  --qm-warning-soft: rgba(245, 158, 11, 0.12);
+  --qm-warning-border: rgba(180, 83, 9, 0.28);
+
+  --qm-error: #dc2626;
+  --qm-error-soft: rgba(239, 68, 68, 0.08);
+  --qm-error-border: rgba(220, 38, 38, 0.25);
+
+  --qm-shadow-sm: 0 1px 2px rgba(9, 9, 11, 0.05);
+  --qm-shadow-md: 0 8px 24px rgba(9, 9, 11, 0.08);
+  --qm-shadow-glow: 0 0 0 1px rgba(124, 58, 237, 0.18), 0 8px 24px rgba(124, 58, 237, 0.08);
+
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-background: var(--qm-background);
+  --color-sidebar: var(--qm-sidebar);
+  --color-surface: var(--qm-surface);
+  --color-elevated: var(--qm-elevated);
+  --color-surface-muted: var(--qm-surface-muted);
+  --color-border: var(--qm-border);
+  --color-border-strong: var(--qm-border-strong);
+
+  --color-foreground: var(--qm-foreground);
+  --color-secondary: var(--qm-secondary);
+  --color-muted: var(--qm-muted);
+
+  --color-accent: var(--qm-accent);
+  --color-accent-solid: var(--qm-accent-solid);
+  --color-accent-hover: var(--qm-accent-hover);
+  --color-accent-foreground: var(--qm-accent-foreground);
+  --color-accent-soft: var(--qm-accent-soft);
+  --color-accent-border: var(--qm-accent-border);
+
+  --color-success: var(--qm-success);
+  --color-success-soft: var(--qm-success-soft);
+  --color-success-border: var(--qm-success-border);
+
+  --color-warning: var(--qm-warning);
+  --color-warning-soft: var(--qm-warning-soft);
+  --color-warning-border: var(--qm-warning-border);
+
+  --color-error: var(--qm-error);
+  --color-error-soft: var(--qm-error-soft);
+  --color-error-border: var(--qm-error-border);
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+  background-color: var(--qm-background);
+  color: var(--qm-foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  transition:
+    background-color var(--qm-duration-base) var(--qm-ease),
+    color var(--qm-duration-base) var(--qm-ease);
+}
+
+:focus-visible {
+  outline: 2px solid var(--qm-accent);
+  outline-offset: 2px;
+}
+
+/* Subtle workspace scrollbar matching dark/light surfaces */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--qm-border-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--qm-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
